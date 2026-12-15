@@ -4,7 +4,7 @@ This document explains the components, runtime flows, trust boundaries, availabi
 
 On each host, interactive Oh My Pi (OMP) processes — each an OMP host (one running `omp` process) — publish local discovery files and owner-only query endpoints. Per-user `omp-gatewayd` polls local discovery, serves the **OMP Sessions** Progressive Web App (PWA) on loopback behind Tailscale Serve over tailnet HTTPS, coordinates Web Push alerts, and brokers collaboration links on explicit **View** or **Control** taps while browsers connect directly to OMP's encrypted collaboration relay.
 
-Source-level file inventories are in the [gateway module map](../apps/gateway/README.md#module-map), the [web app module map](../apps/web/README.md#module-map), and the [protocol package overview](../packages/protocol/README.md).
+Source-level file inventories are in the gateway module map, the web app module map, and the protocol package overview.
 
 ## 1. Components
 
@@ -116,7 +116,7 @@ The **Host** `<select>` filters the view without changing background polling: **
 
 #### Local triage storage
 
-**Hold for desk** and **Hide** are device-local presentation layers persisted in `localStorage` under `omp.sessions.held-asks.v2` and `omp.sessions.dismissed.v2` (at most 100 records and 512,000 characters each; full key inventory in [Browser storage](../apps/web/README.md#browser-storage)). Legacy `.v1` keys migrate to `sourceId: "local"` and are deleted only after the `.v2` write succeeds; records for removed or origin-rebound sources are pruned only after an authoritative bootstrap.
+**Hold for desk** and **Hide** are device-local presentation layers persisted in `localStorage` under `omp.sessions.held-asks.v2` and `omp.sessions.dismissed.v2` (at most 100 records and 512,000 characters each; full key inventory in Browser storage). Legacy `.v1` keys migrate to `sourceId: "local"` and are deleted only after the `.v2` write succeeds; records for removed or origin-rebound sources are pruned only after an authoritative bootstrap.
 
 Holding skips a request in this device's queue without clearing gateway attention, reducing the home `pendingAskCount` (Push v2) or `badge.count` (Push v3), or closing home notifications on a remote `instanceId` collision, and in-session **Hold → next** commits only after the next launch succeeds.
 
@@ -141,7 +141,7 @@ The service worker precaches the content-hashed application shell — including 
 
 Where supported, static routing sends navigations and same-origin `/api/` requests directly to the network without waiting for the worker to start. The browser can still start the worker in the background. The page remains controlled, shell caching is unchanged, and the fetch handler still lets requests through when a static rule is unavailable.
 
-Session-title Private Use Area glyphs use first-party Symbols Nerd Font Mono WOFF2 chunks split by `unicode-range`, downloaded on demand with the italic Geist face and cached in the active shell cache after first fetch ([Service worker](../apps/web/README.md#service-worker)).
+Session-title Private Use Area glyphs use first-party Symbols Nerd Font Mono WOFF2 chunks split by `unicode-range`, downloaded on demand with the italic Geist face and cached in the active shell cache after first fetch (Service worker).
 
 Activating a new worker deletes prior shell caches and calls `clients.claim()` without navigating windows because Chromium reports a window client's initial URL rather than history-API routes such as `/client/` ([ADR-018](DECISIONS.md#adr-018--activate-pwa-upgrades-automatically-without-interrupting-live-collaboration)).
 
@@ -149,7 +149,7 @@ Open pages listen for `controllerchange` and reload after 1 second only when no 
 
 ### 1.5 Existing OMP collaboration client
 
-`packages/collab-client` embeds a pinned upstream OMP `packages/collab-web` source snapshot and `@oh-my-pi/pi-wire` dependency rather than reimplementing transcripts, tool cards, subagent controls, the relay protocol, or end-to-end encryption ([Embedded collaboration client](../packages/collab-client/README.md)).
+`packages/collab-client` embeds a pinned upstream OMP `packages/collab-web` source snapshot and `@oh-my-pi/pi-wire` dependency rather than reimplementing transcripts, tool cards, subagent controls, the relay protocol, or end-to-end encryption (Embedded collaboration client).
 
 The bundle vendors only the pure TypeScript `@oh-my-pi/pi-utils` Markdown and math/list helpers so `@oh-my-pi/pi-natives` never enters the browser build.
 
@@ -292,17 +292,11 @@ After a readiness-proven `install` commits `current.json` and `history.json`, `p
 
 ### 6.3 Rollback, token rotation, and uninstall
 
-- `rollback [--to <version-dir>]` resolves the previous distinct directory in `history.json` (or `--to`), revalidates its manifest and SHA-256 digest, backs up `config.json` to `<configDir>/config.pre-rollback.json`, and strips newer sections ([Roll back to a retained predecessor](UPGRADE_ROLLBACK.md#roll-back-to-a-retained-predecessor)). If readiness fails, it restores `config.json`, rebuilds the service from `current.json`, and re-proves readiness on the prior runtime.
+- `rollback [--to <version-dir>]` resolves the previous distinct directory in `history.json` (or `--to`), revalidates its manifest and SHA-256 digest, backs up `config.json` to `<configDir>/config.pre-rollback.json`, and strips newer sections (Roll back to a retained predecessor). If readiness fails, it restores `config.json`, rebuilds the service from `current.json`, and re-proves readiness on the prior runtime.
 - `rotate-readiness-token` verifies service ownership and the active runtime, atomically writes a fresh `readiness-token` (refusing non-files or unsafe parent directories), and restarts the active service; if readiness fails on the new token, it stops the service fail-closed and keeps the new token rather than restoring the old one.
 - `uninstall [--no-stop]` derives the user service path without parsing `config.json`, stops the service (`--no-stop` is accepted only when already inactive), and removes autostart registration while leaving `config.json`, `readiness-token`, `push-state.json`, fleet and creation state files, and staged runtimes intact ([Paths](OPERATIONS.md#13-paths)).
 
 ## Related documents
-
-<a id="test-only-percy-flow"></a>
-Synthetic visual-review serialization, 21-case geometry checks, and Percy log-redaction guards are documented in [Percy data flow](BROWSERSTACK.md#percy-data-flow).
-
-<a id="qualification-attempt-ownership"></a>
-Release campaign receipts, retry authority, readiness sidecars, and remote-owner cleanup fencing belong to the POSIX release driver and are documented in [Qualification attempt ownership](RELEASE.md#qualification-attempt-ownership).
 
 - [Wire and HTTP protocol](PROTOCOL.md) — discovery files, per-host socket queries, browser HTTP/SSE/CORS contracts, session creation, and Push v2 and v3 schemas.
 - [Security design and threat model](./SECURITY.md#1-security-objective) — assets, capability lifetime, tailnet and browser controls, and logging invariants.

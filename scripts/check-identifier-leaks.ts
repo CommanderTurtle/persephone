@@ -22,8 +22,8 @@ const findings: string[] = [];
 for (const file of await repositoryFiles(rootPath)) {
   const rel = relative(rootPath, file).split(sep).join("/");
   if (exempt.has(rel)) continue;
-  // Lockfiles and third-party licence text carry upstream authors' addresses, not ours.
-  if (rel === "bun.lock" || rel.startsWith("licenses/") || rel.endsWith("THIRD_PARTY_NOTICES.md")) continue;
+  // Lockfiles and dependency credits carry other authors' names and addresses, not ours.
+  if (rel === "bun.lock" || rel === "docs/dependencies.md") continue;
   if (!IDENTIFIER_TEXT_EXTENSIONS.has(extname(file))) continue;
   for (const finding of findIdentifierLeaks(await readFile(file, "utf8"))) {
     findings.push(`${rel}:${finding.line}: ${finding.label} "${finding.match}"`);

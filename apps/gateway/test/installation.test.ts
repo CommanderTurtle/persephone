@@ -44,11 +44,7 @@ function config(root: string): GatewayConfig {
 async function sourceFixture(root: string): Promise<{ sourceRoot: string; cliSource: string }> {
   const sourceRoot = join(root, "source");
   const cliSource = join(sourceRoot, "cli.js");
-  for (const directory of [
-    "apps/web/dist",
-    "licenses/runtime/example",
-    "packages/collab-client/upstream",
-  ]) {
+  for (const directory of ["apps/web/dist", "docs"]) {
     await mkdir(join(sourceRoot, directory), { recursive: true });
   }
   await Promise.all([
@@ -56,16 +52,10 @@ async function sourceFixture(root: string): Promise<{ sourceRoot: string; cliSou
     writeFile(join(sourceRoot, "apps/web/dist/index.html"), "<!doctype html>"),
     writeFile(join(sourceRoot, "apps/web/dist/manifest.webmanifest"), "{}"),
     writeFile(join(sourceRoot, "apps/web/dist/service-worker.js"), "// worker"),
-    writeFile(join(sourceRoot, "licenses/runtime/example/LICENSE"), "synthetic runtime license"),
-    writeFile(join(sourceRoot, "packages/collab-client/upstream/LICENSE"), "synthetic collab license"),
-    writeFile(join(sourceRoot, "LICENSE"), "gateway license"),
-    writeFile(join(sourceRoot, "NOTICE.md"), "gateway notice"),
-    writeFile(join(sourceRoot, "THIRD_PARTY_NOTICES.md"), "third-party notice"),
-    writeFile(join(sourceRoot, "UPSTREAM.lock.json"), "{}"),
+    writeFile(join(sourceRoot, "LICENSE"), "gateway terms"),
+    writeFile(join(sourceRoot, "docs/dependencies.md"), "# Dependencies\n"),
     writeFile(join(sourceRoot, "bun.lock"), "{ workspaces: {} }\n"),
     writeFile(join(sourceRoot, "package.json"), "{}\n"),
-    writeFile(join(sourceRoot, "release-info.json"), '{"bunLockSha256":"synthetic"}\n'),
-    writeFile(join(sourceRoot, "SBOM.spdx.json"), '{"spdxVersion":"SPDX-2.3"}\n'),
   ]);
   return { sourceRoot, cliSource };
 }
@@ -309,8 +299,7 @@ test("stages immutable content-addressed runtimes and atomically advances the cu
     expect((await lstat(first.cliPath)).isFile()).toBe(true);
     expect(await readdir(first.directory)).not.toContain("patches");
     expect((await lstat(join(first.directory, "bun.lock"))).isFile()).toBe(true);
-    expect((await lstat(join(first.directory, "SBOM.spdx.json"))).isFile()).toBe(true);
-    expect((await lstat(join(first.directory, "release-info.json"))).isFile()).toBe(true);
+    expect((await lstat(join(first.directory, "docs", "dependencies.md"))).isFile()).toBe(true);
     expect(await currentInstalledRuntime(gatewayConfig)).toBeUndefined();
 
     await activateRuntime(gatewayConfig, first);
@@ -841,12 +830,12 @@ test("refuses a version directory that is a symlink or not a directory", async (
   }
 });
 
-test("stages without the optional release metadata, and a failed staging leaves nothing behind", async () => {
+test("stages without the optional package metadata, and a failed staging leaves nothing behind", async () => {
   const root = await mkdtemp(join(tmpdir(), "gateway-staging-"));
   try {
     const gatewayConfig = config(root);
     const source = await sourceFixture(root);
-    const optional = ["package.json", "release-info.json", "SBOM.spdx.json"];
+    const optional = ["package.json"];
     for (const name of optional) await rm(join(source.sourceRoot, name));
 
     const staged = await stageRuntimePayload(gatewayConfig, source);
@@ -859,32 +848,6 @@ test("stages without the optional release metadata, and a failed staging leaves 
     await rm(join(source.sourceRoot, "bun.lock"));
     await expect(stageRuntimePayload(gatewayConfig, source)).rejects.toThrow("bun.lock");
     expect(await readdir(dirname(staged.directory))).toEqual([basename(staged.directory)]);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("prefers a prepared collab-web licence over promoting the upstream copy", async () => {
-  const root = await mkdtemp(join(tmpdir(), "gateway-licenses-"));
-  try {
-    const gatewayConfig = config(root);
-    const source = await sourceFixture(root);
-    const staged = await stageRuntimePayload(gatewayConfig, source);
-    // Without a prepared licence the upstream copy is promoted into its place, and the upstream tree
-    // it was taken from is not shipped at all — not even as the empty skeleton the promotion leaves.
-    expect(await readFile(join(staged.directory, "licenses", "collab-web", "LICENSE"), "utf8")).toBe(
-      "synthetic collab license",
-    );
-    expect(await readdir(staged.directory)).not.toContain("packages");
-
-    await mkdir(join(source.sourceRoot, "licenses", "collab-web"), { recursive: true });
-    await writeFile(join(source.sourceRoot, "licenses", "collab-web", "LICENSE"), "prepared collab license");
-    const prepared = await stageRuntimePayload(gatewayConfig, source);
-    expect(prepared.directory).not.toBe(staged.directory);
-    expect(await readFile(join(prepared.directory, "licenses", "collab-web", "LICENSE"), "utf8")).toBe(
-      "prepared collab license",
-    );
-    expect(await readdir(prepared.directory)).not.toContain("packages");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

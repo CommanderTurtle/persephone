@@ -1,0 +1,242 @@
+# Persephone
+
+Run named messaging agents on an existing OMP installation. The optional
+[web gateway](#web-gateway) runs independently. Messaging never looks for
+interactive sessions, forwards collaboration links, installs OMP, modifies
+its settings or provisions LSPs, agents or worktrees.
+
+## First private bot
+
+[Messaging YAML, commands and migration](docs/messaging.md) · [Five-platform example](examples/messaging.yaml)
+
+From the repository root, with Bun, a Discord application and **OMP 19.6.1+** on PATH:
+
+```sh
+bun install --frozen-lockfile
+bun run persephone init
+# Edit ~/.config/persephone/config.yaml. Replace YOUR_DISCORD_USER_ID with your user ID.
+# Enable Message Content Intent and supply DISCORD_BOT_TOKEN through your service environment or secret manager.
+bun run persephone list
+bun run persephone plan discord
+bun run persephone doctor discord
+bun run persephone serve discord
+```
+
+Invite the bot to a server with your account, allow DMs and send it a DM. The
+starter has no host tools, no group rooms, and uses the directory where you ran
+`init`. Change `cwd` to an absolute path to a trusted working directory. Start with
+a dedicated OS account. Use `--config /absolute/path.json` to select another file.
+Plain YAML and existing JSON profiles both work. Never put keys in the file or a shelf.
+
+- `init` exclusively creates the starter. It never overwrites an existing file.
+- `plan [ID ...]` validates the configuration and prints the effective grants,
+  without invoking OMP, looking up credentials or contacting any service.
+- `doctor [ID ...]` checks local paths, selected environment references,
+  ripgrep where needed, and the installed OMP version for chat profiles. It
+  does **not** authenticate against a provider, inspect the bot's remote
+  permissions, or check a live model. For RoboOMP, it checks the Docker CLI
+  and model file; see the separate setup guide for image and secret requirements.
+- `setup ID` is only for [RoboOMP](ROBO.md). It prepares a local Compose manifest.
+- `serve discord lounge` runs the two named profiles together. There is no
+  automatic "start everything". Stop with Ctrl+C or SIGTERM. Run one foreground
+  process per profile if they should restart independently; in a group a fatal
+  startup/listener failure shuts down the group. Use your usual service manager.
+
+## Web gateway
+
+`serve PROFILE ...` neither builds nor starts the OMP Sessions dashboard.
+To use it separately, run from the repository root with dependencies installed:
+
+```sh
+bun run build
+bun run persephone web --dev-localhost
+```
+
+Open `http://127.0.0.1:4317` on the same computer (default port). Do **not**
+forward this development listener. Use Ctrl+C to stop it.
+
+For a phone, follow the source setup
+and [Tailscale Serve instructions](../../docs/OPERATIONS.md#2-cli-and-daemon-installation).
+`persephone web` runs the upstream gateway in the foreground with its own
+`config.json`; don't run a second copy alongside an installed gateway service.
+`persephone web serve-guidance` prints the configured Serve command without
+starting it. See `persephone web --help` for options.
+
+No messaging configuration, bot token or `init` is needed for the web gateway.
+It lists OMP sessions published for collaboration, not messaging threads.
+Use separate processes to keep both running; stopping one leaves the other alone.
+
+## Profile choices
+
+The `platforms` shortcut creates personal profiles. For explicit profiles, add objects to the `profiles` array. Give each a unique, stable lowercase
+`id` (letters, digits, hyphens; start with a letter). Use separate service credentials.
+
+| Kind | Input boundary | Authority |
+| --- | --- | --- |
+| `personal` | Sender grants, pairing and channel policy. Legacy JSON: exact IDs, DMs and configured rooms only. | Saved OMP session. Host authority depends on `access` below. |
+| `discord-public` | Explicit guild, parent channel, mention/reply; no DMs. Optional `allow` narrows senders. | Fresh turn with selected host tools. No native OMP tools. |
+| [`discussions`](DISCUSSIONS.md) | One repo, explicit bot mention, optional exact logins, new conversations and replies. | One read-only shelf and discussion replies only. No checkout changes, issues or PR writes. |
+| [`robomp`](ROBO.md) | One repository and webhook per profile. | Separate upstream orchestrator with code execution and GitHub writes explicitly enabled. |
+
+There is no limit on the number of profile definitions. Ports, resources and provider
+quotas still apply. Use one profile per identity/repository pair. Do not share a bot
+account with a different audience. See [Slack, Signal and BlueBubbles](PRIVATE.md)
+and [Teams](TEAMS.md) for full personal configurations, sender IDs and scopes.
+Private connectors are text-first; this isn't an implementation of every Hermes feature.
+
+### Installed OMP and delegation
+
+The top-level `omp` is an executable name or absolute executable path, not a
+shell command. `model` is optional (for instance `provider/model`); by default
+OMP selects its configured model. `persona` is a trusted instruction, not a
+path. `modelEnv` is an optional list of provider key variable names, e.g.
+`["ANTHROPIC_API_KEY"]`. The child receives an allowlist of path, home,
+temporary directory and locale variables, plus those explicit model variables.
+The home directory still gives OMP access to its **own** configuration and auth.
+Keep transport credentials out of project files, global prompts and OMP's environment.
+
+| Personal access | What the grant is for |
+| --- | --- |
+| `chat` (default) | Answers without built-ins, extensions, MCP, skills, project rules or automatic context files. |
+| `read-host` | Adds OMP `read,grep,glob` for inspecting your machine. Read may access URLs and files beyond the checkout. |
+| `edit-host` | Also adds `edit,write`. Can change files that another process executes. Use only with fully trusted senders. |
+| `native-with-subagents` | Normal installed tool and extension policy, including shell, MCP and delegation where enabled. A child can act independently with host permissions. Treat as remote control of the account. |
+
+A working directory is **not a sandbox**. Even a private bot replying in a group
+may expose information to everyone there. No public profile can select personal
+access. Use dedicated accounts/VMs, especially for native mode. Headless OMP is
+not an interactive approval console. A timeout stops the RPC worker; it cannot
+undo writes or revoke work already dispatched to another service.
+
+### Discord public
+
+See [examples/public.json](examples/public.json). Merge its profile into your
+config, replace IDs and paths, and **remove** the optional `gate`, `shelves`,
+`memoryDays`, `cards`, `drawings`, `mcp` or `limit` you don't need. The example deliberately opts
+in to seven days of channel memory. Use a separate application and bot token
+for each profile. For example:
+
+```sh
+bun run persephone --config apps/persephone/examples/public.json plan lounge
+bun run persephone doctor discord lounge
+bun run persephone serve discord lounge
+```
+
+Grant View Channel and Send Messages, plus Read Message History for referenced
+replies. Add Send Messages in Threads for threads, Add Reactions for timeouts
+and `_react`, Embed Links for cards and Attach Files for drawings. No moderation
+or member-list permissions. Message Content is off by default. Turn on that intent
+in Discord and set `"messageContent": true` inside `discord` (personal:
+`transport.options`) if you need replies whose content is unavailable without
+an explicit mention. Text from bots and webhooks is ignored. Output doesn't
+ping users or roles. A thread uses its parent's room grant but has its own history.
+
+| Tool | When exposed and what it sees |
+| --- | --- |
+| `_read`, `_search` | Configured roots and/or room history. Empty path lists roots. Read up to 500 numbered lines, negative offsets from end. Rust regex via `rg` (5 s, 60 hits, 10 per file). Up to 4 MiB per source file. |
+| `_recall` | Only with `memoryDays` (default 0). Literal case-insensitive query and author substring, up to 30 hits from the latest 250 messages. The same view is available as `discord/room.md`. |
+| `_react` | Default on, turn off with `reactions: false`. Three Unicode reactions on the triggering question (1). Timeout notification is independent. |
+| `_card` | `cards: true`. Up to two Discord Components V2 cards with text, separators, HTTPS galleries and link buttons. Links and media may contact third parties. |
+| `_draw` | `drawings: true`. Basic self-contained SVG geometry/text with viewBox, no references or CSS. Render a preview PNG in a short-lived process. Same filename replaces a draft. Post up to three on completion. |
+| `computer` | Optional [disposable guest](DESKTOP.md): 12 actions, including Bash, GUI control and screenshot sharing. Never the connector host. |
+| `mcp` | Optional controller without a VM. `mcp.only` lists MCP servers already registered in OMP's own settings and passes `--only-mcp`, so every other discovered server stays unloaded. OMP's `--no-tools` drops MCP too, so these profiles never get it: name the built-ins to keep in `mcp.tools`, or leave it unset and accept the built-in set from your OMP settings. `mcp.env` passes non-secret configuration to those children (a local service URL, say); credentials stay in `modelEnv`. |
+
+**Publish only curated, immutable trees**. A shelf is readable by anyone
+authorized to ask the bot. Use a dedicated read-only export, never your home
+directory, private working tree or credentials. Hidden paths and links are
+rejected; that's not protection against private content in visible files, hard
+links, mounts, or a writer racing file reads. Keep the installed `rg` on PATH.
+
+### System One
+
+Optional on every messaging profile. Set the full `gate.url` (e.g. your Basalt
+`/v1/systemone`), `instructions`, and optionally `keyEnv` for bearer auth.
+Only use a trusted endpoint: it receives the message text before OMP does.
+There is one request with `state`, `model` (default `jev-latest`) and
+`questions.admit` of type `noul`. The gate compares `answers.admit.noul`
+(P(true), not winning confidence) to `minNoul` (default 0.5).
+Optional `tones` add a `choice` question to the same request. A recognized
+choice selects a local instruction for the `{{tone}}` slot, or appends it when
+the slot is absent. Invalid, negative or unavailable decisions never run OMP
+or enter recall. Classification is **not** a substitute for sender authorization.
+
+Optional `categories` add one `choice` question to the same request: `entries`
+of `id`, `criteria` and optional `instruction`, plus `success`, the ids allowed
+through. An admitted id runs normally. A rejected id answers with its own
+`instruction` when it has one — a nudge rather than a blocker, so a hostile
+message can still get one dry correction instead of silence — and is declined
+when it has none. An id you didn't list is declined, so a model that invents a
+category never buys its own way in. Choice questions get 15 seconds instead of
+10. `success` must name listed ids; the rest stay manual.
+
+### Desktop guest
+
+See [Ubuntu Docker and Omarchy VM setup](DESKTOP.md). Adding the optional
+`computer` object grants code execution as the guest user. The connector and
+the model process remain outside the guest. The public example leaves it off.
+Never put personal accounts, tokens, host files or your normal desktop there.
+
+## State and delivery
+
+- `root` defaults to `~/.local/state/persephone`. Use an absolute, private,
+  owner-controlled path on local storage. Protect its ACLs on Windows. It
+  contains a separate SQLite database per connector, personal OMP session
+  files and RoboOMP setup files. Do not reuse an ID for another audience.
+- Personal sessions are partitioned by profile, transport settings, access,
+  cwd, model, persona, guild and room. YAML messaging profiles share threads by default; explicit JSON profiles also partition by sender. A change to these can
+  start a fresh conversation. Personal transcripts aren't governed by the
+  public history TTL. Public and board turns use `--no-session`.
+- Memory is opt-in and scoped to one guild, channel and thread. Anyone
+  authorized there can retrieve other participants' accepted messages. Remove
+  `memoryDays` and restart to clear public history. Expired rows are filtered
+  on read, pruned at startup and periodically while serving. No promise of secure
+  erasure from backups, provider records or native OMP logs.
+- Per profile: `concurrency` 1–16 (default 2), 64 waiting turns, four waiting
+  per sender. One active turn per personal conversation or public Discord
+  sender. Overflow is dropped. Receipts are hashed and held for seven days,
+  claimed before execution, not replayed after crashes or uncertain delivery.
+  The queue itself is in memory. This favors avoiding duplicate edits over
+  guaranteed delivery.
+- `timeout` (180 seconds) covers classification and agent work. On expiry
+  discard queued messages from the sender, block new ones for `cooldown`
+  seconds (default 60), and attempt a 🐢 reaction on Discord or send a text
+  notice elsewhere. A separate delivery budget applies to completed answers.
+  Cross-service requests already accepted by a provider cannot be recalled.
+- `limit` (public profiles only) caps accepted questions per sender: `minutes`
+  1–1440 and `maxPerWindow` 1–1000. What the gate declines never counts against
+  the window. On the first question past the cap, discard that sender's queued
+  messages, attempt one 🐢 reaction (a text notice elsewhere) and mute the sender
+  until its oldest counted question ages out of the window, so the turtle lands
+  once per window rather than per message. Mutes survive a restart; admitted
+  turns that later fail still count, so a looping error cannot spend the budget
+  again. Counting is independent of `memoryDays`: a profile with no stored
+  history still rate limits.
+
+## Integration notes
+
+This checkout descends from [OMP Session Gateway 0.14.1](https://github.com/carrythroughsystems/omp-session-gateway/tree/9c81a766255e08b51de19fe98b28ba45a670a577).
+That gateway discovers live sessions for an encrypted browser client.
+Persephone messaging owns a fresh local stdio worker per request. It neither
+discovers nor controls interactive sessions. Upstream's web-client compatibility
+pin is independent. This source CLI is not in the upstream release binary.
+
+The [Hermes messaging](https://hermesagent.com/docs/user-guide/messaging)
+and [Discord](https://hermesagent.com/docs/user-guide/messaging/discord)
+adapters informed routing, explicit sender boundaries and separate bot
+identities. No Hermes process, old Persephone config, injected settings, or
+session importer is needed. Recreate your grants deliberately with `init`,
+`plan` and the connector guides, then stop any old listener on the same token
+before serving.
+
+The [OMP RPC contract](https://github.com/can1357/oh-my-pi/blob/21e16456d8682cc08521a0eff73fc6e2cb1ad1f3/docs/rpc.md)
+provides host-defined tools, so there is no ACP permission shim. The CLI checks
+the installed version, negotiates v2, suppresses streaming telemetry on the pipe,
+checks registered tools, waits for prompt completion and session settlement, then
+requests final text. Acknowledgment alone never counts as an answer. We encode
+file mentions in chat JSON because OMP would otherwise expand them before tool
+dispatch. Restricted runs use `--no-tools` even with a native allowlist:
+`--tools` alone doesn't exclude extensions.
+
+For development run `bun test apps/persephone` from the checkout root.
+Fixtures use local protocol doubles, synthetic credentials and temporary state,
+not live model calls or bot accounts.

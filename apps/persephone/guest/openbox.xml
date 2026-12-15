@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <keyboard>
+    <keybind key="W-Return">
+      <action name="Execute"><command>xterm -xrm "XTerm*VT100.Translations: #override Ctrl &lt;Key&gt;v: insert-selection(CLIPBOARD)"</command></action>
+    </keybind>
+    <keybind key="W-S-Return">
+      <action name="Execute"><command>google-chrome-stable --no-first-run --no-default-browser-check --disable-background-networking --start-maximized about:blank</command></action>
+    </keybind>
+  </keyboard>
+</openbox_config>

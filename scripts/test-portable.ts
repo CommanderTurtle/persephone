@@ -15,10 +15,6 @@ interface HostBoundTest {
 }
 
 export const HOST_BOUND_TESTS: Readonly<Record<string, HostBoundTest>> = {
-  "apps/gateway/test/ci-workflow.test.ts": {
-    platforms: ["win32"],
-    reason: "executes ci.yml's bash dispatch guards against a Unix-domain socket",
-  },
   "apps/gateway/test/cli.test.ts": {
     platforms: ["win32"],
     reason: "asserts XDG config paths and cannot isolate the host's Task Scheduler; windows-service-lifecycle installs the CLI for real",
@@ -30,14 +26,6 @@ export const HOST_BOUND_TESTS: Readonly<Record<string, HostBoundTest>> = {
   "apps/gateway/test/push.test.ts": {
     platforms: ["win32"],
     reason: "asserts POSIX file modes on push state; Windows protects it with the profile ACL",
-  },
-  "scripts/stable-qualification.test.ts": {
-    platforms: ["win32"],
-    reason: "asserts POSIX receipt modes and a Darwin-arm64 qualification host",
-  },
-  "scripts/testingbot.test.ts": {
-    platforms: ["win32"],
-    reason: "asserts a POSIX 0600 token file and drives stand-in tunnels through /bin/sh, lsof, and ps, as on the macOS qualification host",
   },
 };
 

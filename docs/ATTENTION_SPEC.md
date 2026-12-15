@@ -2,7 +2,7 @@
 
 This specification is for contributors implementing or verifying the **OMP Sessions** attention queue, per-device **Background alerts** controls, Push v2 and Push v3 notification lifecycles, and notification tap revalidation in OMP Session Gateway, the companion to Oh My Pi (OMP).
 
-For the latest release and qualified device evidence, see [Current claim](COMPATIBILITY.md#current-claim) and [Release status](RELEASE_STATUS.md); read alongside [Architecture](ARCHITECTURE.md) and [Protocol contracts](PROTOCOL.md).
+Read alongside [Architecture](ARCHITECTURE.md) and [Protocol contracts](PROTOCOL.md).
 
 Design rationale is in [ADR-017](DECISIONS.md#adr-017--deliver-actionable-attention-through-metadata-only-web-push), [ADR-019](DECISIONS.md#adr-019--complete-the-couch-flow-attention-contract-with-bounded-presentation-metadata), and [ADR-026](DECISIONS.md#adr-026--keep-couch-triage-device-local-without-inventing-session-lifecycle).
 
@@ -147,7 +147,7 @@ Fleet notifications depend on the home gateway: while the coordinator is asleep 
 
 The first checklist records pre-cutover implementation acceptance, including **fork-era** layout and leak-suite evidence, rather than transferred mainline qualification.
 
-The physical background-Push checklist below records signed-candidate evidence separately, while specialized triage and delayed-tap acceptance is requalified in each stable release on its exact signed candidate ([Current claim](COMPATIBILITY.md#current-claim)); implementation or development runs alone do not qualify a candidate, and the [release ledger](RELEASE_STATUS.md) is authoritative.
+The physical background-Push checklist below records signed-candidate evidence separately, while specialized triage and delayed-tap acceptance is requalified in each stable release on its exact signed candidate; implementation or development runs alone do not qualify a candidate.
 
 - [x] Whole-mode queue, FIFO `Up next`, boolean fallback, whole-row actions, and no manual Refresh.
 - [x] Seven exact notification states; permission only after explicit enable.
@@ -160,7 +160,7 @@ The physical background-Push checklist below records signed-candidate evidence s
 
 ### Physical background-Push acceptance
 
-Run the [dedicated Android Push procedure](ANDROID.md#physical-background-push-lane) against the candidate gateway's exact Serve origin; an ordinary Chrome tab or a WebAPK for another gateway does not satisfy admission, and portable fake-runtime tests cannot check these physical-device boxes.
+Run the dedicated Android Push procedure against the candidate gateway's exact Serve origin; an ordinary Chrome tab or a WebAPK for another gateway does not satisfy admission, and portable fake-runtime tests cannot check these physical-device boxes.
 
 The operator turns Do Not Disturb (DND) off for the window while the lane observes DND, separates real-session alerts from the fixture by owned OS record keys and post times, allows at most one recorded phase re-arm on a single unowned overlap, and fails closed on ambiguous ownership or repeated interference.
 
@@ -180,25 +180,25 @@ Notification permission must be granted before admission. During the negative ph
 - [x] Original subscription/detail/permission, radios, battery/Doze, task, and display/keyguard
   state restored; owned fixture stopped. No screenshots, notification content, or XML persisted.
 
-Stable releases v0.6.0 through v0.13.0 passed the checked items above through their `androidPush` lane. Those releases tested the old notification type for the stale-generation tap, not the replayed attention above. See the [release ledger](RELEASE_STATUS.md) for exact campaign evidence and [Current claim](COMPATIBILITY.md#current-claim) for the latest qualified device and browser versions.
+Stable releases v0.6.0 through v0.13.0 passed the checked items above through their `androidPush` lane. Those releases tested the old notification type for the stale-generation tap, not the replayed attention above.
 
 The lane's detail, attention-tap, stale-generation, clear, force-stop, permission, lock/resume, network, Doze, forbidden-sink, and restoration phases map to these checks, recording delivery, tap/clear behavior, observed force-stop/Doze variants, ten detectable clean sinks, and restored device/browser/fixture state without guaranteeing background delivery.
 
 <a id="specialized-triage-and-delayed-tap-acceptance--qualification-pending"></a>
 ### Specialized triage and delayed-tap acceptance
 
-The checkboxes below reset for each candidate release; the latest release passed all of them in the physical background-Push lane ([Current claim](COMPATIBILITY.md#current-claim), [release ledger](RELEASE_STATUS.md)).
+The checkboxes below reset for each candidate release; the latest recorded release passed all of them in the physical background-Push lane.
 
-The implemented `triage_verified` and `stale_taps_verified` phases run after `clear_verified` and before `force_stop_verified` (followed by the fleet Push v3 phases when fleet qualification is active; [Physical background-Push lane](ANDROID.md#physical-background-push-lane)).
+The implemented `triage_verified` and `stale_taps_verified` phases run after `clear_verified` and before `force_stop_verified` (followed by the fleet Push v3 phases when fleet qualification is active; Physical background-Push lane).
 
 <!-- release-generate:campaign:start -->
-The v0.14.0 qualification stays bound to its recorded candidate and devices. The v0.14.1 campaign must pass these scenarios again on its exact signed bytes before its matrix is qualified. See the [release ledger](RELEASE_STATUS.md).
+The v0.14.0 qualification stays bound to its recorded candidate and devices. A later campaign must pass these scenarios again on its exact signed bytes before its matrix is qualified.
 <!-- release-generate:campaign:end -->
 On 2026-10-01, a development run of the whole lane passed every phase,
 these two included, with no re-arm, and restored the phone. It ran against the installed v0.7.1
 gateway with stock OMP 18.4.8 fixtures on the Pixel 10 Pro, Android 17, Chrome `154.0.8037.57`.
-That development run is tested evidence ([ANDROID.md](ANDROID.md#physical-background-push-lane)).
-The boxes below stay unchecked because every candidate requalifies these phases; qualification is recorded in the [release ledger](RELEASE_STATUS.md). The lane owns a second fixture host, and before triage no other session in the installed app's directory may be waiting for input or hidden because order, **Hold for desk**, and **Show all** act on the whole device-local directory; the phase fails closed when this precondition is not met.
+That development run is tested evidence.
+The boxes below stay unchecked because every candidate requalifies these phases. The lane owns a second fixture host, and before triage no other session in the installed app's directory may be waiting for input or hidden because order, **Hold for desk**, and **Show all** act on the whole device-local directory; the phase fails closed when this precondition is not met.
 
 - [ ] Two fixture asks appear in arrival order (FIFO).
 - [ ] Hold for desk on the oldest advances only this device's queue.
@@ -271,12 +271,12 @@ The cause was FCM's collapsible-message throttle. Every push carried a per-insta
 controlled comparison on the same Pixel and origin, with byte-identical workers, transitions 1–21
 stayed prompt with the `Topic`, and transitions 22 and 23 took 150.8 s and 172.4 s. Without it,
 immediately afterwards, 28 of 28 arrived within 3.1 s. #255 sends pushes without a `Topic`
-(ADR-017 amendment). [ANDROID.md](ANDROID.md) records the builds and a separate keyguard race
+(ADR-017 amendment). ANDROID.md records the builds and a separate keyguard race
 fixed in the lane's notification-tap helper.
 
 With the no-Topic gateway, one uninterrupted development run on 2026-09-25 then completed every
 original background-Push phase, including lock/resume, Doze, the Wi-Fi/cellular/Airplane matrix,
 and the ten-sink
 sweep, and its cleanup restored the phone. It first needed a lane fix for the Pixel's September
-keyguard; [ANDROID.md](ANDROID.md) records both attempts. That run is tested evidence; the boxes
+keyguard; ANDROID.md records both attempts. That run is tested evidence; the boxes
 were subsequently checked by the stable campaigns, not by that development run.

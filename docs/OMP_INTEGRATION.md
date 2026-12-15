@@ -11,11 +11,9 @@ Production deployment requires Bun `>=1.4.5` for v0.13.0, TUN-mode Tailscale Ser
 | Surface | Pin or contract | Notes |
 |---|---|---|
 | Stock mainline OMP host | `>= 18.1.20` | Minimum OMP version supplying the native local registry (`collab.autoStart`). |
-| Engineering host baseline | `v19.4.9` (`67e3ac158b31c811b126d7e0e201ce62c60001b7`) | Exact OMP commit and Git tree (`2f18c79ed3e3985410c01b1e45ffd4fcccab3507`) in [`UPSTREAM.lock.json`](../UPSTREAM.lock.json) ([Baseline review record](UPSTREAM_STRATEGY.md#baseline-review-record)). |
-| Embedded browser client | `v19.4.6` (`@oh-my-pi/collab-web` `16.3.6`, `@oh-my-pi/pi-wire` `19.4.6`) | Provenance pin in [`packages/collab-client`](../packages/collab-client/README.md): independent `collab-web` source, wire dependency, and vendored `pi-utils` helper provenance, with bounded resync rejoin and older-host rendering retained. |
+| Messaging connector | `>= 19.6.1` | Minimum OMP the `apps/persephone` connector drives (`apps/persephone/src/launch.ts`). |
+| Embedded browser client | `v19.4.6` (`@oh-my-pi/collab-web` `16.3.6`, `@oh-my-pi/pi-wire` `19.4.6`) | Provenance pin in `packages/collab-client`: independent `collab-web` source, wire dependency, and vendored `pi-utils` helper provenance, with bounded resync rejoin and older-host rendering retained. |
 | Gateway runtime | Bun `>=1.4.5` | Runtime floor for `omp-gateway` (the CLI), `omp-gatewayd` (the daemon), and v0.13.0 release archives. |
-
-For the latest release and its qualified hardware matrix, see [Current claim](COMPATIBILITY.md#current-claim) and [Release status](RELEASE_STATUS.md).
 
 ## Additive activity compatibility
 
@@ -88,19 +86,8 @@ Keep the isolated `HOME` and discovery directory private (`0700`, with `0600` PO
 
 Each gateway reads one discovery root, and separate roots use separate local gateways with browser-direct federation ([ADR-036](DECISIONS.md#adr-036--federated-dashboard-origins-through-browser-direct-cors)).
 
-Verify an isolated-`HOME` stock OMP binary locally with the lifecycle development harness:
-
-```sh
-bun install --frozen-lockfile
-bun run build
-bun scripts/omp-lifecycle-development.ts \
-  --omp /opt/homebrew/bin/omp \
-  --isolated-home --expect-version <omp-version>
-```
-
-On macOS, pass an absolute `--omp` binary path and replace `<omp-version>` with the three-part version from `omp --version`; omitting `--expect-version <omp-version>` requires `packageVersion` from `UPSTREAM.lock.json` (`scripts/omp-lifecycle-development.ts`).
-
-The harness creates a private `HOME`, sets `collab.autoStart=control`, runs a loopback gateway against that `omp.discoveryDir`, attaches the embedded client in **View** and **Control** across an owned `/quit` restart, and verifies card revocation and OMP-owned file removal without capturing terminal output, capabilities, screenshots, or traces; see [Observed isolated-HOME proof — 2026-10-23](#observed-isolated-home-proof--2026-10-23).
+The isolated-`HOME` check runs a stock OMP binary (absolute `--omp` path on macOS) against a
+pinned `--expect-version` taken from `omp --version`. It creates a private `HOME`, sets `collab.autoStart=control`, runs a loopback gateway against that `omp.discoveryDir`, attaches the embedded client in **View** and **Control** across an owned `/quit` restart, and verifies card revocation and OMP-owned file removal without capturing terminal output, capabilities, screenshots, or traces; see [Observed isolated-HOME proof — 2026-10-23](#observed-isolated-home-proof--2026-10-23).
 
 ## 3. Polling and lifecycle
 
@@ -126,13 +113,13 @@ The gateway's private `readiness-token` authenticates managed loopback readiness
 
 ## 6. Client and qualification boundary
 
-The gateway embeds the pinned `collab-web` client ([`packages/collab-client`](../packages/collab-client/README.md)) with same-page in-memory capability bootstrap ([Protocol §5](PROTOCOL.md#5-in-memory-collab-client-bootstrap)).
+The gateway embeds the pinned `collab-web` client (`packages/collab-client`) with same-page in-memory capability bootstrap ([Protocol §5](PROTOCOL.md#5-in-memory-collab-client-bootstrap)).
 
 Its embed contract exposes `loading: { received, total } | null` snapshot counters for the shell's connection chip and optional `takeInitialPromptDraft()`, which drains a volatile first-task draft once into an empty composer in live writable **Control** without auto-sending or reapplying on reconnect. Photo attachments travel over OMP's encrypted `{ t: "prompt", text, images }` relay frames and never pass through the gateway HTTP server or service worker.
 
 Unit and integration checks for discovery, polling, and launch brokering are in `apps/gateway/test/omp-registry.test.ts` (for an example upstream tag-diff check, see [18.12.5 → 18.12.6 discovery/collaboration contract delta](#18125--18126-discoverycollaboration-contract-delta-2026-10-23)).
 
-Release qualification exercises stock OMP publication, **View** and **Control** launches and refusals, session replacement and stop, gateway restart, transient query faults, and capability non-persistence; see [Test plan](TEST_PLAN.md), [Current claim](COMPATIBILITY.md#current-claim), and [Release status](RELEASE_STATUS.md).
+Release qualification exercises stock OMP publication, **View** and **Control** launches and refusals, session replacement and stop, gateway restart, transient query faults, and capability non-persistence.
 
 ## Running OMP inside Tern
 
@@ -142,7 +129,7 @@ Tern is a terminal environment where stock OMP runs, not a separate discovery in
 - **Identity and mirroring:** gateway session identity is OMP's `instanceId` and `generation`. Multiple Tern windows or panes mirroring one `omp` process share one OMP discovery entry and appear as one row in **OMP Sessions** (the browser app); Tern block IDs are recorded only in `<stateDir>/session-creations.json`.
 - **Remote Tern panes:** an `omp` process in a Tern pane on another machine is discovered by `omp-gatewayd` on that execution host and reached on that host's app or via browser-direct federation ([ADR-036](DECISIONS.md#adr-036--federated-dashboard-origins-through-browser-direct-cors)), never by inspecting local terminal windows.
 - **Browser launch semantics:** tapping **View** or **Control** mounts the embedded `collab-web` client in the browser rather than focusing or typing into a native Tern pane.
-  Native **Open in Tern** handoff is unsupported on Android because Tern Android (`so.stencil.tern`) declares only `MAIN`/`LAUNCHER` without `VIEW`, `BROWSABLE`, URL schemes, or App Links ([tern-sdk #143](https://github.com/stencil-hq/tern-sdk/issues/143); [Pixel installed-build inventory](#pixel-installed-build-inventory-2026-10-24)). Desktop native handoff is **Deferred** ([Status vocabulary](COMPATIBILITY.md#status-vocabulary); `/Applications/Tern.app` registers `tern` for pairing only).
+  Native **Open in Tern** handoff is unsupported on Android because Tern Android (`so.stencil.tern`) declares only `MAIN`/`LAUNCHER` without `VIEW`, `BROWSABLE`, URL schemes, or App Links ([tern-sdk #143](https://github.com/stencil-hq/tern-sdk/issues/143); [Pixel installed-build inventory](#pixel-installed-build-inventory-2026-10-24)). Desktop native handoff is **Deferred** (`/Applications/Tern.app` registers `tern` for pairing only).
 - **Default has no Tern dependency:** when `tern` is omitted from `config.json`, installation, `doctor`, discovery polling, and session launches never probe or require Tern. No Tern discovery adapter, pane scraper, general terminal control API, or reader for OMP's Tern Surface Protocol (`tsp.ts`) wire surface is used.
 
 ### Opt-in creation and adoption
@@ -153,7 +140,7 @@ On the OMP side, `profile.env` supplies only the `tern` CLI child's environment 
 
 During creation (`apps/gateway/src/tern-cli.ts`, `apps/gateway/src/tern-creation.ts`), `omp-gatewayd` runs `[executable, "new", "tab", "--json", "--keep-open", "--cwd", path, "--", ...profile.argv]` and polls `tern inspect --json`, which returns `sessions[].tabs[].blocks[]` (`id`) and `panes[]` (`pane` and `omp_session_file` named `<ISO-timestamp>_<sessionId>.jsonl`; [Pixel installed-build inventory](#pixel-installed-build-inventory-2026-10-24)).
 
-The `new tab` receipt is a JSON object. Tern `0.9.33` prints `{"session": <uint64>, "tab": <uint64>, "block": <uint64>}` ([2026-11-24 observation](COMPATIBILITY.md#tern-0933-creation-re-baseline-observation)); Tern `0.9.5` printed `{"block": <uint64>}` alone. The gateway adopts only `block`, decoded losslessly as an unsigned 64-bit integer. A receipt whose `block` is missing or carries a remote host tag, or whose `session` or `tab` is present but not an unsigned integer, ends the creation `outcome_unknown`.
+The `new tab` receipt is a JSON object. Tern `0.9.33` prints `{"session": <uint64>, "tab": <uint64>, "block": <uint64>}` (2026-11-24 observation); Tern `0.9.5` printed `{"block": <uint64>}` alone. The gateway adopts only `block`, decoded losslessly as an unsigned 64-bit integer. A receipt whose `block` is missing or carries a remote host tag, or whose `session` or `tab` is present but not an unsigned integer, ends the creation `outcome_unknown`.
 
 When `tern.window` is configured (`""` for the first window or `"2"`–`"999"`), `omp-gatewayd` inserts `["--window", KEY]` after `"new", "tab"` and after `"inspect", "--json"` on every inspection without fallback or selector-free retry.
 
@@ -167,11 +154,11 @@ The sections below are dated development and device observations and are kept as
 
 ### Observed isolated-HOME proof — 2026-10-23
 
-The exact command above passed on the macOS Apple-silicon developer workstation with the
+The isolated-`HOME` check above passed on the macOS Apple-silicon developer workstation with the
 installed stock native OMP `18.12.6` and Bun `1.4.0` (71.65 seconds). The real gateway consumed
 only the fresh HOME's explicit discovery root; both initial and restarted OMP processes attached
 through the real embedded client/stock relay in View and Control. This is **Smoke-tested**
-developer evidence, not a signed-release, retained-host, Tailscale Serve or physical-phone
+developer evidence, not a signed release, retained-host, Tailscale Serve or physical-phone
 qualification. No Tern or proxy was involved; the harness submitted no model prompt.
 
 Observed output (all fields retained; decimal `448` is octal `0700`):
@@ -236,7 +223,7 @@ the proof waits for real publication rather than assuming a fixed delay.
 
 For this focused seam, a host-baseline bump is **contract-benign**, subject to the observed
 consumer proof and unchanged registry/client sources; it is not a claim that every 18.12.6 runtime
-change is benign or release-qualified. `UPSTREAM.lock.json` remains at `v18.12.5`; a baseline
+change is benign or release-qualified. The engineering host baseline then stood at `v18.12.5`; a baseline
 bump is a separate control change with its normal review and qualification. The independent
 embedded client pin remains unchanged too.
 
@@ -251,7 +238,7 @@ Read-only device and desktop CLI probes on 2026-10-24 recorded:
 
 ### Developer-workstation smoke (2026-10-22)
 
-Running stock OMP inside Tern with two-gateway federation and speech UI was **smoke-tested on 2026-10-22** ([Status vocabulary](COMPATIBILITY.md#status-vocabulary): developer-workstation smoke evidence, not a CI lane and not release qualification):
+Running stock OMP inside Tern with two-gateway federation and speech UI was **smoke-tested on 2026-10-22** (Status vocabulary: developer-workstation smoke evidence, not a CI lane and not release qualification):
 
 - **Environment:** Tern `0.9.5` (build `2863c37`) on macOS (Apple silicon); stock OMP `18.12.6` (Homebrew install, one patch release above the `v18.12.5` engineering host baseline pin in `UPSTREAM.lock.json`); configuration root `~/.omp` (`PI_CONFIG_DIR` unset); discovery directory `~/.omp/run/collab-hosts`; `collab.autoStart = control`.
 - **Native discovery inside Tern panes:** fresh interactive OMP sessions were started inside Tern panes with the Tern CLI (`tern new tab --cwd <dir> -- env OMP_SKIP_SETUP=1 omp …`), one with the repository's synthetic-key fixture arguments and one with the operator's ordinary model credentials. Each published its native discovery entry within ~13 s of launch; the gateway's `OmpHostReader` observed every Tern-hosted host (`access: control`, `relayConnected: true`) and ignored ~220 stale publications left by earlier sessions.
@@ -263,4 +250,4 @@ Running stock OMP inside Tern with two-gateway federation and speech UI was **sm
   - a real ask raised by the second session surfaced as metadata only (`inputRequired: true`, opaque `ask.requestId`, no preview) and was answered from the embedded ask through remote **Control**, after which OMP replied and both gateways reported `inputRequired: false`;
   - stopping the remote gateway produced `Remote: Cannot reach this host from this app.` with **Retry** and `Host coverage incomplete — Unavailable: Remote` while home rows stayed usable;
   - the keyboard-dictation help (`Use your keyboard's microphone key to dictate into this box. iPhone: Settings → General → Keyboard → Enable Dictation. Dictation never sends — tap Send when the text is right.`) and the opt-in speech flow (`Your browser or OS may send audio to its speech provider before any OMP prompt is sent.` disclosure → **Start** → listening with interim/final text → **Stop** → editable review → **Use text** filled the draft while **Send** stayed separate and nothing was sent) worked in the real bundle using a fake `SpeechRecognition` constructor injected before load (no microphone was used).
-- **Not exercised and still pending:** any phone or installed PWA, the HTTPS Tailscale Serve path (identity headers and real CORS over Serve), Wi-Fi/cellular transitions, session replacement (`/new`, `/fork`), reconnect, and shutdown while inside Tern beyond closing the panes, native browser speech recognition on any device, and Pixel or iPhone keyboard dictation. Issue [#380](https://github.com/carrythroughsystems/omp-session-gateway/issues/380)'s installed-iPhone acceptance is therefore not satisfied yet; see [TEST_PLAN.md](TEST_PLAN.md#g-tern-multi-host-federation-and-speech-input-acceptance-matrix).
+- **Not exercised and still pending:** any phone or installed PWA, the HTTPS Tailscale Serve path (identity headers and real CORS over Serve), Wi-Fi/cellular transitions, session replacement (`/new`, `/fork`), reconnect, and shutdown while inside Tern beyond closing the panes, native browser speech recognition on any device, and Pixel or iPhone keyboard dictation. Issue [#380](https://github.com/carrythroughsystems/omp-session-gateway/issues/380)'s installed-iPhone acceptance is therefore not satisfied yet; see TEST_PLAN.md.

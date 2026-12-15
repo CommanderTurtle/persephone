@@ -1118,7 +1118,7 @@ describe("doctor JSON contract", () => {
  * a real minute.
  */
 describe("managed-service readiness budget", () => {
-  /** Mean cold `Get-Acl` spawn on the 2-vCPU Server 2025 host in `docs/WINDOWS_QUALIFICATION.md`. */
+  /** Mean cold `Get-Acl` spawn on the qualified 2-vCPU Server 2025 host. */
   const WINDOWS_ACL_SPAWN_MS = 1_854;
 
   /** Spawns `runServe` reaches before `startHttpServer` binds; itemised at `READINESS_BUDGET_MS`. */
@@ -1225,11 +1225,10 @@ const mode = ${JSON.stringify(mode)};
 await Bun.sleep(${startupDelayMs});
 const sourceRoot = join(${JSON.stringify(root)}, "source");
 const cliSource = join(sourceRoot, "cli.js");
-for (const directory of ["apps/web/dist", "licenses/collab-web"]) {
+for (const directory of ["apps/web/dist", "docs"]) {
   await mkdir(join(sourceRoot, directory), { recursive: true });
 }
-for (const path of ["LICENSE", "NOTICE.md", "THIRD_PARTY_NOTICES.md", "UPSTREAM.lock.json", "bun.lock",
-  "licenses/collab-web/LICENSE", "apps/web/dist/index.html"]) {
+for (const path of ["LICENSE", "docs/dependencies.md", "bun.lock", "apps/web/dist/index.html"]) {
   await writeFile(join(sourceRoot, path), "synthetic fixture");
 }
 let instance = "a".repeat(43);

@@ -129,7 +129,10 @@ for (const viewport of [{ width: 412, height: 915 }, { width: 1280, height: 800 
       await cdp.send("Animation.setPlaybackRate", { playbackRate: 0 });
       await capture("all-clear-mid-arrival");
       await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
-      await expect.poll(async () => page.evaluate(() => document.getAnimations().filter(animation => animation.playState === "running").length)).toBe(0);
+      // The directory's ambient effects loop; the all-clear arrival must still settle.
+      await expect.poll(() => page.locator(".all-clear-summary").evaluate(summary =>
+        summary.getAnimations({ subtree: true }).filter(animation => animation.playState === "running").length,
+      )).toBe(0);
       fixture.upsert({ ...GATEWAY_WORKING, lastSeenAt: "2026-08-21T12:10:01.000Z" });
       await expect(page.locator(".all-clear-summary")).not.toHaveAttribute("data-arrived", "true");
       await page.reload();

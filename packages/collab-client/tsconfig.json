@@ -6,6 +6,8 @@
     "noUncheckedIndexedAccess": false
   },
   "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
     "upstream/src/**/*.ts",
     "upstream/src/**/*.tsx",
     "test/**/*.ts"

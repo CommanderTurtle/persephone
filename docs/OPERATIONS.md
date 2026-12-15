@@ -19,13 +19,13 @@ Initial Tailscale login, gateway installation, and `collab.autoStart` setup happ
 
 ## 2. CLI and daemon installation
 
-Download the latest release archive from [GitHub Releases](https://github.com/carrythroughsystems/omp-session-gateway/releases/latest) and follow [Verify a published build](RELEASE.md#verify-a-published-build) before extracting or running it.
+Download the latest release archive from [GitHub Releases](https://github.com/carrythroughsystems/omp-session-gateway/releases/latest) and follow Verify a published build before extracting or running it.
 
 Releases published before the repository moved to `carrythroughsystems` (the closed tag set through v0.7.5) were signed under the original `alphastorm/omp-session-gateway` identity; the verification runbook selects that identity for those tags only. Never substitute the download URL for the certificate or attestation source identity.
 
 Check these rules before running `install`:
 
-- If you are upgrading from `v0.3.0` or earlier (releases that used `publisher-token`), stop and unregister that service with its own CLI first ([Recover across the v0.3.0 boundary](UPGRADE_ROLLBACK.md#recover-across-the-v030-boundary)).
+- If you are upgrading from `v0.3.0` or earlier (releases that used `publisher-token`), stop and unregister that service with its own CLI first (Recover across the v0.3.0 boundary).
 - Run as your normal desktop user, never `root`.
 - Keep the Bun executable at the persistent path used during `install`; the user service executes that exact path.
 
@@ -75,8 +75,6 @@ Each readiness-proven `install` keeps the active runtime plus the two most recen
 | Linux | `omp-session-gateway.service` (`~/.config/systemd/user/omp-session-gateway.service`) | Current-user `systemd` manager starts (`default.target`) |
 | macOS | `omp-session-gateway` (`~/Library/LaunchAgents/omp-session-gateway.plist`) | Current user logs in to the desktop (`RunAtLoad`, not unattended boot) |
 | Windows | `OMP Session Gateway` scheduled task (`%LOCALAPPDATA%\OMP Session Gateway\omp-session-gateway-task.xml`) | Installing user logs on interactively (`InteractiveToken`, not unattended boot) |
-
-For supported and qualified host platforms and browsers, see [Platforms and browsers](COMPATIBILITY.md#platforms-and-browsers).
 
 <a id="5-tailscale-serve"></a>
 ## 3. Tailscale Serve
@@ -143,7 +141,7 @@ Use [Tailscale Serve](https://tailscale.com/kb/1312/serve) over tailnet HTTPS as
 }
 ```
 
-Replace `you@example.com` with the exact login passed to `--allow`, and use `tcp:8443` if your Serve origin uses port `8443` (never grant remote access to loopback port `4317`). [Tags](https://tailscale.com/kb/1068/tags) identify service hosts and strip user identity: save `tagOwners` first, assign `tag:omp-session-gateway` to each gateway host in Machines, and keep your phone user-owned ([Deployment dependency matrix](COMPATIBILITY.md#deployment-dependency-matrix)).
+Replace `you@example.com` with the exact login passed to `--allow`, and use `tcp:8443` if your Serve origin uses port `8443` (never grant remote access to loopback port `4317`). [Tags](https://tailscale.com/kb/1068/tags) identify service hosts and strip user identity: save `tagOwners` first, assign `tag:omp-session-gateway` to each gateway host in Machines, and keep your phone user-owned.
 
 Prefer [grants over legacy ACLs](https://tailscale.com/docs/reference/grants-vs-acls) ([grant syntax](https://tailscale.com/docs/reference/syntax/grants), [policy syntax](https://tailscale.com/docs/reference/syntax/policy-file)). After tagging the gateway host, remove or narrow broader rules such as the default [allow-all policy](https://tailscale.com/kb/1018/acls) because grants are additive.
 
@@ -379,7 +377,7 @@ Warning — trust boundary: Enabling `tern` lets allowed Tailscale logins — in
 #### Prerequisites
 
 - Execution host and open Tern window: configure `tern` on the host where Tern (`0.9.12` or later when `tern.window` is set) and `omp` run under the same OS user as `omp-gatewayd`, and keep Tern open with at least one window before running `doctor`.
-- Platform test scope: end-to-end Tern creation has been exercised on Apple silicon macOS, while Linux and Windows coverage is unit-tested only (see [What the words mean](COMPATIBILITY.md#what-the-words-mean)).
+- Platform test scope: end-to-end Tern creation has been exercised on Apple silicon macOS, while Linux and Windows coverage is unit-tested only (see What the words mean).
 - `collab.autoStart` set to `control` inside Tern: `profile.env` supplies only the `tern` CLI child's environment and does not cross Tern's server boundary into the new pane. Inside a Tern shell on that host, confirm `omp` publishes to `omp.discoveryDir` and has `control` enabled (`view`-only sessions cannot complete **Create and open Control** adoption):
 
   ```sh
@@ -516,14 +514,14 @@ If `session-creations.json` is corrupt, exceeds 512 KiB, uses an unknown version
 
 3. Re-run `omp-gateway install --origin <origin> --allow <login>` to restart the service, then run `omp-gateway doctor` to confirm `"ternAvailable": true`. Moving `session-creations.json` clears the 24-hour idempotency history, so do not replay an older creation request afterward.
 
-Managed `rollback` removes `tern` from `config.json` after saving `<configDir>/config.pre-rollback.json` and leaves `session-creations.json` and running Tern tabs untouched; see [Tern creation on every managed rollback](UPGRADE_ROLLBACK.md#tern-creation-on-every-managed-rollback).
+Managed `rollback` removes `tern` from `config.json` after saving `<configDir>/config.pre-rollback.json` and leaves `session-creations.json` and running Tern tabs untouched; see Tern creation on every managed rollback.
 
 <a id="9-updates"></a>
 ## 10. Updates and rollback
 
 To update the gateway to a newer release:
 
-1. Download and verify the latest release archive ([Verify a published build](RELEASE.md#verify-a-published-build)).
+1. Download and verify the latest release archive (Verify a published build).
 2. Extract the archive and run the `install` command from [2. CLI and daemon installation](#2-cli-and-daemon-installation) with your production `--origin` and `--allow` flags.
 3. Run `bun apps/gateway/src/cli.js status` and `bun apps/gateway/src/cli.js doctor` from the new extraction directory and confirm all checks are `true`.
 
@@ -531,7 +529,7 @@ To update the gateway to a newer release:
 
 Running `omp` sessions do not need to be restarted; the next discovery poll repopulates the directory within `registry.heartbeatSeconds` (default `10` seconds).
 
-To revert to a retained runtime and review which configuration keys rollback removes across version boundaries, follow [Roll back to a retained predecessor](UPGRADE_ROLLBACK.md#roll-back-to-a-retained-predecessor).
+To revert to a retained runtime and review which configuration keys rollback removes across version boundaries, follow Roll back to a retained predecessor.
 
 <a id="10-lost-phone-and-revocation"></a>
 ## 11. Lost phone and revocation
@@ -610,7 +608,7 @@ Files stored under `<configDir>` and `<stateDir>`:
 | `readiness-token` | `<configDir>` | Private 43-character loopback readiness secret shared between CLI and daemon. |
 | `installation/current.json` | `<stateDir>` | Pointer to the active staged runtime directory. |
 | `installation/history.json` | `<stateDir>` | Activation order of up to 64 `<version>-<digest>` runtime directories. |
-| `installation/versions/<version>-<digest>/` | `<stateDir>` | Staged release payloads (`apps/gateway/src/cli.js`, `apps/web/dist/`, `licenses/`). |
+| `installation/versions/<version>-<digest>/` | `<stateDir>` | Staged release payloads (`apps/gateway/package.json`, `apps/gateway/src/cli.js`, `apps/web/dist/`, `LICENSE`, `docs/dependencies.md`, `bun.lock`). |
 | `push-state.json` | `<stateDir>` | VAPID key pair and up to eight owner-bound Web Push subscriptions. |
 | `notification-grants.json` | `<stateDir>` | Source-side fleet notification grant verifiers (when `notifications.coordinators` is used). |
 | `fleet-notifications.json` | `<stateDir>` | Home-side fleet notification grant secrets, epoch, selections, and outstanding request IDs. |
@@ -669,4 +667,25 @@ Section validation rules:
 - Tailscale Funnel and public exposure: Funnel (`tailscale funnel`) and public reverse tunnels are unsupported; `doctor` fails `funnelDisabled` if Funnel is active.
 - Other forwarders onto the loopback port: never point an HTTP reverse proxy, SSH `-L` port forward, container port publish, plain LAN listener, or `tailscaled --tun=userspace-networking` at `127.0.0.1:<port>`. Only Tailscale Serve strips caller-supplied `Tailscale-User-*` headers before adding authenticated ones; any other forwarder onto loopback lets remote callers forge `Tailscale-User-Login` ([Network exposure](SECURITY.md#4-network-exposure)).
 
-For the complete matrix of supported and unsupported deployment topologies, see [Deployment dependency matrix](COMPATIBILITY.md#deployment-dependency-matrix).
+## 16. Parity review with the archived sources
+
+This repo was merged from two projects, and their history now lives only in two sibling clones with their own
+source remotes: `../archive--omp-session-gateway` and `../archive--omp-companion`. `bun run parity` reads those
+clones read-only and answers what landed since the last commit ported here, which files each commit touched, and
+where in this repo the change is worth looking at.
+
+```sh
+bun run parity                             # both archives
+bun run parity --only companion --fetch    # update that clone's source ref first
+bun run parity --only gateway --drift      # plus what this repo changed against the pinned commit
+bun run parity --json                      # the same report for an agent
+```
+
+Each commit is labelled `LOOK` (it changes a file this repo has), `READ` (it touches only a surface to read by
+hand, such as their committed web bundle), `dropped` (mapped to a path this repo no longer keeps), `no tie`, or
+`merge`. The script clones nothing, merges nothing, commits nothing and pushes nothing; it fetches only with
+`--fetch`. `--drift` compares the shared one-to-one paths by content and lists what this repo changed, added or
+no longer keeps, which is exactly what the next port has to reconcile.
+
+The three-way check itself, what each fork can and cannot supply, and the order to sync the clones and re-record
+their anchors, are written in the header comment of `scripts/parity-review.ts` and repeated by `--help`.

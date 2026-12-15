@@ -1,16 +1,69 @@
+import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
-import { extname, join, normalize } from "node:path";
+import { dirname, extname, join, normalize, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type BrowserContext } from "@playwright/test";
-import {
-  FORBIDDEN_PNG_CHUNKS,
-  REPOSITORY_ROOT,
-  assertCondition,
-  jsonWithFinalNewline,
-  parsePng,
-  sha256File,
-} from "./readme-media-contract.ts";
 
-/** Source and output digests so `scripts/site-coherence.test.ts` can prove each PNG matches its committed source. */
+const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+
+/** Text chunks that would leak a capture date or author into a shipped raster. */
+const FORBIDDEN_PNG_CHUNKS: Readonly<Record<string, true>> = {
+  eXIf: true,
+  tEXt: true,
+  zTXt: true,
+  iTXt: true,
+  tIME: true,
+};
+
+function assertCondition(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+async function sha256File(path: string): Promise<string> {
+  return createHash("sha256").update(await readFile(path)).digest("hex");
+}
+
+function parsePng(bytes: Uint8Array): {
+  readonly width: number;
+  readonly height: number;
+  readonly bitDepth: number;
+  readonly colorType: number;
+  readonly chunks: readonly string[];
+} {
+  const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  assertCondition(
+    buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
+    "invalid PNG signature",
+  );
+  let offset = 8;
+  let width: number | undefined;
+  let height: number | undefined;
+  let bitDepth: number | undefined;
+  let colorType: number | undefined;
+  const chunks: string[] = [];
+  while (offset + 12 <= buffer.length) {
+    const length = buffer.readUInt32BE(offset);
+    const type = buffer.toString("ascii", offset + 4, offset + 8);
+    const nextOffset = offset + 12 + length;
+    assertCondition(nextOffset <= buffer.length, `truncated PNG ${type} chunk`);
+    chunks.push(type);
+    if (type === "IHDR") {
+      assertCondition(length === 13, "invalid PNG IHDR length");
+      width = buffer.readUInt32BE(offset + 8);
+      height = buffer.readUInt32BE(offset + 12);
+      bitDepth = buffer[offset + 16];
+      colorType = buffer[offset + 17];
+    }
+    offset = nextOffset;
+    if (type === "IEND") break;
+  }
+  assertCondition(width !== undefined && height !== undefined, "PNG is missing IHDR");
+  assertCondition(bitDepth !== undefined && colorType !== undefined, "PNG IHDR is incomplete");
+  assertCondition(chunks.at(-1) === "IEND", "PNG is missing IEND");
+  return { width, height, bitDepth, colorType, chunks };
+}
+
+/** Source and output digests prove each committed PNG matches the artwork that rendered it. */
 export const ARTWORK_MANIFEST = "assets/artwork.json";
 
 export interface ArtworkManifest {
@@ -43,16 +96,17 @@ const ARTWORK: readonly {
 ];
 
 /**
- * Raster icons render from their committed SVG sources. `fill` paints an opaque square behind the
- * source (iOS composites a transparent touch icon onto black anyway); without it the canvas stays
- * transparent, which is what the Android status-bar badge is read from.
+ * Use the original portrait for small rasters, not the favicon's traced paths.
+ * A 56% square fits completely inside the maskable icon's 80% safe circle.
  */
-const ICONS: readonly { source: string; output: string; size: number; fill?: string }[] = [
-  { source: "apps/web/src/icon.svg", output: "apps/web/src/icon-192.png", size: 192 },
-  { source: "apps/web/src/icon.svg", output: "apps/web/src/icon-512.png", size: 512 },
-  { source: "apps/web/src/icon-maskable.svg", output: "apps/web/src/icon-maskable-512.png", size: 512 },
-  { source: "apps/web/src/icon.svg", output: "apps/web/src/apple-touch-icon-180.png", size: 180, fill: "#000" },
-  { source: "apps/web/src/badge.svg", output: "apps/web/src/badge-96.png", size: 96 },
+const portrait = "apps/web/src/persephone-icon.png";
+const backing = "radial-gradient(#bd6750, #5a0812 58%, #1d0308)";
+const ICONS: readonly { source: string; output: string; size: number; fill?: string; inset?: number; mask?: boolean }[] = [
+  { source: portrait, output: "apps/web/src/icon-192.png", size: 192 },
+  { source: portrait, output: "apps/web/src/icon-512.png", size: 512 },
+  { source: portrait, output: "apps/web/src/icon-maskable-512.png", size: 512, fill: backing, inset: 22 },
+  { source: portrait, output: "apps/web/src/apple-touch-icon-180.png", size: 180, fill: backing, inset: 8 },
+  { source: portrait, output: "apps/web/src/badge-96.png", size: 96, mask: true },
 ];
 
 /**
@@ -63,13 +117,14 @@ const ORIGIN = "https://brand.invalid";
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
   ".svg": "image/svg+xml",
+  ".png": "image/png",
   ".woff2": "font/woff2",
 };
 
 async function serveRepository(context: BrowserContext, refused: string[]): Promise<void> {
   await context.route("**/*", async route => {
     const url = new URL(route.request().url());
-    const path = normalize(decodeURIComponent(url.pathname.slice(1)));
+    const path = normalize(decodeURIComponent(url.pathname.slice(1))).replaceAll("\\", "/");
     const contentType = CONTENT_TYPES[extname(path)];
     if (
       url.origin !== ORIGIN || route.request().method() !== "GET" || contentType === undefined ||
@@ -154,10 +209,10 @@ async function renderIcon(browser: Browser, icon: (typeof ICONS)[number]): Promi
   try {
     await serveRepository(context, refused);
     const page = await context.newPage();
-    // A wrapper document rather than the SVG itself, so the image is laid out at exactly the output size.
     await page.route(`${ORIGIN}/icon`, route => route.fulfill({
       contentType: "text/html; charset=utf-8",
-      body: `<!doctype html><body style="margin:0;background:${icon.fill ?? "transparent"}"><img src="/${icon.source}" width="${icon.size}" height="${icon.size}" style="display:block">`,
+      body: `<!doctype html><body style="margin:0;padding:${icon.inset ?? 0}%;background:${icon.fill ?? "transparent"}">
+        <img src="/${icon.source}" style="display:block;width:100%;aspect-ratio:1;object-fit:contain;filter:${icon.mask ? "brightness(0) invert(1)" : "none"}">`,
     }));
     await page.goto(`${ORIGIN}/icon`, { waitUntil: "load" });
     await page.locator("img").evaluate(image => (image as HTMLImageElement).decode());
@@ -185,7 +240,7 @@ async function main(): Promise<void> {
     await browser.close();
   }
   const manifest: ArtworkManifest = { generatedBy: "bun run media:brand", artwork: rendered };
-  await writeFile(join(REPOSITORY_ROOT, ARTWORK_MANIFEST), jsonWithFinalNewline(manifest));
+  await writeFile(join(REPOSITORY_ROOT, ARTWORK_MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
 if (import.meta.main) await main();

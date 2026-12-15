@@ -18,6 +18,19 @@ This note describes current discrepancies; it does not amend the historical deci
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [PROTOCOL.md](PROTOCOL.md) for current behavior.
 
+## Publication machinery audit — 2026-12-14
+
+This note describes current discrepancies; it does not amend the historical decisions below.
+
+- **ADR-044 to ADR-047 release machinery:** the hosted lanes, publication-record generators,
+  generated release ledgers, and the `changelog.d/` change notes those decisions regulate are
+  retired. No pending change-note directory and no release history file remain; the behavior the
+  retired notes announced is documented on the pages that own it (`README.md`, the `docs/` pages,
+  and the `apps/persephone/` docs), and ADR-051 records the terms grant and the one credits file.
+- **ADR-046 and ADR-050 toolchain pins:** the Bun `1.4.5` pin stays in `package.json`
+  (`packageManager`) and `mise.toml`; the release and qualification workflows that also asserted it
+  are gone.
+
 ## ADR-001 — Use a PWA, not a native Android protocol client
 
 **Status:** Accepted
@@ -133,15 +146,10 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) and [PROTOCOL.md](PROTOCOL.md) for curren
 
 ---
 
-## ADR-010 — Open source under MIT with no telemetry by default
+## ADR-010 — Retired by ADR-051
 
-**Status:** Accepted
-
-**Context:** The gateway handles powerful bearer capabilities, so users benefit from auditable code and reproducible releases. The upstream OMP project is MIT-licensed.
-
-**Decision:** Publish OMP Session Gateway under MIT, preserve upstream notices, ship no telemetry/analytics/remote runtime assets, and require private vulnerability reporting plus release provenance.
-
-**Consequences:** Public review improves trust, while maintainers assume responsibility for security triage, dependency hygiene, compatibility documentation, and release integrity.
+The original permissive-terms record is retired: the terms grant and the credit handling it
+described are replaced by [ADR-051](#adr-051--offered-under-agplv3-with-one-credits-file).
 
 ---
 
@@ -780,7 +788,7 @@ host version is not a claim that every future version is qualified. Fork-era OMP
 restart under mainline at cutover. Older gateway configuration/credentials must be handled through
 the matching historical release during rollback, not a transport shim. Mainline core qualification
 and explicit stopped-predecessor recovery passed for the exact signed candidate and matrix in
-the [release ledger](RELEASE_STATUS.md). Windows, background Web Push, specialized attention, and
+the release ledger. Windows, background Web Push, specialized attention, and
 branch/resume remain unqualified. The approved fresh 30-minute relay check passed; eight-hour
 endurance is **not rerun or claimed**, with prolonged-operation risk accepted. No old test count,
 signed receipt, native result, or relay endurance result is transferred.
@@ -812,8 +820,8 @@ remains v18.12.5 and minimum host remains 18.1.20. Adopt render coalescing/strea
 (#14728), linear-time Markdown/math lexing (#13961/#14667), idle agent-drawer polling shutdown,
 and the eval renderer's printed table/JSON/Markdown views. Amend ADR-022's npm-parser choice: upstream's
 `startFrom` and source-context hooks require its fork, so vendor the six exact pure TypeScript
-pi-utils parser/list/math sources, retaining original Marked/Markdown and fork licences, rather
-than installing pi-utils or pi-natives. Retire upstream-provided MathML and npm-parser delimiter
+pi-utils parser/list/math sources, retaining the original Marked/Markdown and fork copywrite in the
+credits file, rather than installing pi-utils or pi-natives. Retire upstream-provided MathML and npm-parser delimiter
 adapters with regression tests; carry every remaining gateway behavior. Adapt URL sanitization
 to the fork's literal href entities and source-tab expansion before the browser-URL allowlist.
 Keep explicit 150/300 Show earlier windowing and a monotonic live-transition epoch across
@@ -1673,7 +1681,7 @@ Media bodies remain unread and report media; plan/catalog/Local-download transpo
 Release preserves the fixture and workspace until records and tunnels are verified released.
 Local preparation precedes ownership intent; PID/birth lineage plus canonical executable/cwd,
 not argv names, establishes process ownership and permits a proved not-started cleanup.
-[Release setup and the sourced contract matrix](RELEASE.md#browserstack-device-cloud-fallback)
+Release setup and the sourced contract matrix
 record the public-page probes; those are Tested evidence, not a signed-candidate qualification.
 
 **Amendment — 2026-10-20 (same-receipt availability resumption):** After live consumers settle,
@@ -1851,7 +1859,7 @@ and equal-baseline fixes-only requests are unchanged. A separate issue-read-only
 skips the unchanged filing job on a late duplicate, so the driver cannot renew that request. Issue-write jobs
 still execute no repository or upstream code; the existing promotion and qualification gates remain.
 
-See [Unattended release driver](RELEASE.md#unattended-release-driver) for installation and the
+See Unattended release driver for installation and the
 kill switch.
 
 **Amendment — 2026-10-20 (explicit infrastructure retry):** A validated candidate-bound
@@ -1949,7 +1957,7 @@ an upload. No traces, recordings, raw SDK diagnostics or Percy output are commit
 CI artifacts. Closed-set reconstructed diagnostic codes and numeric validation summaries may be
 retained for seven days; raw CLI streams remain prohibited. Review capture-tool pins with baselines. Review sponsorship renewal on 2027-09-20,
 before expiry on 2027-10-20; if uploads end, update credentials, CI expectations and attribution
-together. Operational setup and exact scope are in [BrowserStack](BROWSERSTACK.md).
+together. Operational setup and exact scope are in BrowserStack.
 
 ---
 
@@ -2024,11 +2032,11 @@ together. Operational setup and exact scope are in [BrowserStack](BROWSERSTACK.m
 
 **Decision:**
 
-- Vendor a Private Use Area-only subset of **Symbols Nerd Font Mono** (Nerd Fonts v3.5.1, MIT, with the icon-set attributions) under `apps/web/src/fonts/nerd-symbols/`, regenerated by `scripts/vendor-nerd-symbols.ts` from the SHA-256-pinned release archive. The build hashes each chunk into `/assets/` and appends one `@font-face` per chunk with its `unicode-range`, so a page downloads only the chunks whose glyphs it renders; the service worker caches those chunks on first use and never precaches them. No remote font request exists; `default-src 'self'` is unchanged. Ordinary text stays on system font stacks.
+- Vendor a Private Use Area-only subset of **Symbols Nerd Font Mono** (Nerd Fonts v3.5.1, credited with its icon-set attributions in `docs/dependencies.md`) under `apps/web/src/fonts/nerd-symbols/`, regenerated by `scripts/vendor-nerd-symbols.ts` from the SHA-256-pinned release archive. The build hashes each chunk into `/assets/` and appends one `@font-face` per chunk with its `unicode-range`, so a page downloads only the chunks whose glyphs it renders; the service worker caches those chunks on first use and never precaches them. No remote font request exists; `default-src 'self'` is unchanged. Ordinary text stays on system font stacks.
 - Lift a title's leading icon into a session tile, as Tern does: a light tile holding the icon or a monogram, with the session state as a corner badge. Spoken names, the document title, and push notification bodies strip Private Use Area runs because those surfaces cannot load the font.
 - Replace the single truncating detail line with a line of whole facts that wraps between facts, shows hosts only while several are in view, and omits a project that the title already names.
 
-**Consequences:** Titles match what the operator sees in the terminal on every device; first paint of a title with an icon costs one 17–70 KB chunk, then nothing. The repository carries 1.3 MB of font chunks whose provenance, checksum, and licenses are recorded in `THIRD_PARTY_NOTICES.md`, `licenses/fonts/nerd-fonts/`, and the release SBOM. The transcript rendered by the pinned collaboration client keeps its own font stacks and is unchanged by this decision.
+**Consequences:** Titles match what the operator sees in the terminal on every device; first paint of a title with an icon costs one 17–70 KB chunk, then nothing. The repository carries 1.3 MB of font chunks whose provenance is recorded in the font manifest and whose copywrite is credited in `docs/dependencies.md`. The transcript rendered by the pinned collaboration client keeps its own font stacks and is unchanged by this decision.
 
 ## ADR-040 — Motion on user transitions and genuine state changes
 
@@ -2192,8 +2200,8 @@ unchanged.
 **Consequences:**
 
 - **Trust change:** Enabling `tern` on a target host grants every origin in `http.trustedDashboardOrigins` permission to start approved OMP profiles under the caller's allowlisted Tailscale identity. Removing a dashboard origin blocks further cross-origin API requests immediately, but does not stop an accepted creation, kill a running OMP process, or revoke an already-issued relay capability.
-- **Limitations:** Without `tern.window`, `tern new tab` retains the CLI's default window selection (normally the first window); the amendment below permits a configured window slot, not a stable window identity. `tern new tab` opens its tab in the Tern session the selected window shows, and under Tern remoting a window can show a remote host's session. A creation there would start the command on that host and, because the gateway refuses remote-tagged block IDs for local adoption, end `outcome_unknown`. Creation into a remote session was not probed ([2026-11-24 Tern 0.9.33 observation](COMPATIBILITY.md#tern-0933-creation-re-baseline-observation)), and no guard refuses such a window ([#671](https://github.com/carrythroughsystems/omp-session-gateway/issues/671) tracks one); operators must keep the selected window on a local session during creation. `profile.env` must not carry `TERN_PANE`, `TERN_WINDOW_KEY`, `TERN_DAEMON_SOCKET`, or `TERN_CONFIG_DIR`, and the gateway does not reject them: `TERN_PANE` and `TERN_WINDOW_KEY` choose the window when no `--window` is given, so without `tern.window` they replace Tern's default window, and `TERN_DAEMON_SOCKET` and `TERN_CONFIG_DIR` choose Tern's session daemon and state directory, which a `tern.window` slot does not override. Creation passes `--keep-open`. On Tern `0.9.33` a block whose program exits non-zero stays in its tab even without the flag; the flag also keeps a block whose program exits with status `0`, so the tab of an OMP session that was quit stays until the operator closes it. Creation never passes `--end-on-success`, with which a status-`0` exit ends the whole Tern session holding the tab (the session the selected window shows), not just the tab. `profile.env` supplies only the Tern CLI child's environment and is not assumed to cross Tern's GUI-server RPC boundary into the pane; the Tern pane's OMP environment must already publish into the directory configured in `omp.discoveryDir` with `collab.autoStart = control`. Absent `tern` preserves zero Tern dependency (18 base `doctor` checks); when `tern` is authored, `doctor` adds `ternAvailable` to verify runtime paths, window-scoped `inspect --json` when configured, and ledger readability without starting OMP. Native **Open in Tern** handoff remains out of scope: Android Tern `0.9.5` is upstream-blocked ([tern-sdk #143](https://github.com/stencil-hq/tern-sdk/issues/143)) and desktop handoff is deferred. Existing Tested / Supported / Qualified claims and upstream pins remain unchanged.
-- **Upgrade and rollback:** `omp-gateway install` preserves authored `tern` verbatim. Every managed `rollback` or `rollback --to` conservatively disables creation via `projectPreTernConfig` (composed with `projectPreFleetConfig` for targets `< 0.8.0`), saving the full authored config to private `<configDir>/config.pre-rollback.json` first (refusing overwrite if that backup exists) while preserving `<stateDir>/session-creations.json` and leaving running Tern tabs and OMP processes untouched. Re-enabling creation requires explicit operator restoration on a compatible runtime. See [Operations](OPERATIONS.md#opt-in-tern-session-creation), [Protocol](PROTOCOL.md#session-creation-state-machine), and [Upgrade and rollback](UPGRADE_ROLLBACK.md#tern-creation-on-every-managed-rollback).
+- **Limitations:** Without `tern.window`, `tern new tab` retains the CLI's default window selection (normally the first window); the amendment below permits a configured window slot, not a stable window identity. `tern new tab` opens its tab in the Tern session the selected window shows, and under Tern remoting a window can show a remote host's session. A creation there would start the command on that host and, because the gateway refuses remote-tagged block IDs for local adoption, end `outcome_unknown`. Creation into a remote session was not probed (2026-11-24 Tern 0.9.33 observation), and no guard refuses such a window ([#671](https://github.com/carrythroughsystems/omp-session-gateway/issues/671) tracks one); operators must keep the selected window on a local session during creation. `profile.env` must not carry `TERN_PANE`, `TERN_WINDOW_KEY`, `TERN_DAEMON_SOCKET`, or `TERN_CONFIG_DIR`, and the gateway does not reject them: `TERN_PANE` and `TERN_WINDOW_KEY` choose the window when no `--window` is given, so without `tern.window` they replace Tern's default window, and `TERN_DAEMON_SOCKET` and `TERN_CONFIG_DIR` choose Tern's session daemon and state directory, which a `tern.window` slot does not override. Creation passes `--keep-open`. On Tern `0.9.33` a block whose program exits non-zero stays in its tab even without the flag; the flag also keeps a block whose program exits with status `0`, so the tab of an OMP session that was quit stays until the operator closes it. Creation never passes `--end-on-success`, with which a status-`0` exit ends the whole Tern session holding the tab (the session the selected window shows), not just the tab. `profile.env` supplies only the Tern CLI child's environment and is not assumed to cross Tern's GUI-server RPC boundary into the pane; the Tern pane's OMP environment must already publish into the directory configured in `omp.discoveryDir` with `collab.autoStart = control`. Absent `tern` preserves zero Tern dependency (18 base `doctor` checks); when `tern` is authored, `doctor` adds `ternAvailable` to verify runtime paths, window-scoped `inspect --json` when configured, and ledger readability without starting OMP. Native **Open in Tern** handoff remains out of scope: Android Tern `0.9.5` is upstream-blocked ([tern-sdk #143](https://github.com/stencil-hq/tern-sdk/issues/143)) and desktop handoff is deferred. Existing Tested / Supported / Qualified claims and upstream pins remain unchanged.
+- **Upgrade and rollback:** `omp-gateway install` preserves authored `tern` verbatim. Every managed `rollback` or `rollback --to` conservatively disables creation via `projectPreTernConfig` (composed with `projectPreFleetConfig` for targets `< 0.8.0`), saving the full authored config to private `<configDir>/config.pre-rollback.json` first (refusing overwrite if that backup exists) while preserving `<stateDir>/session-creations.json` and leaving running Tern tabs and OMP processes untouched. Re-enabling creation requires explicit operator restoration on a compatible runtime. See [Operations](OPERATIONS.md#opt-in-tern-session-creation), [Protocol](PROTOCOL.md#session-creation-state-machine), and Upgrade and rollback.
 
 ### 2026-11-07 amendment — administrator-selected Tern window slots
 
@@ -2258,7 +2266,7 @@ command has since exited must not be handed to the browser as `ready`.
   expired records. Creation stays `ledger_unavailable`; with `tern` configured,
   `doctor` reports `ternAvailable: false`. Managed rollback disables creation but
   keeps the ledger. Before re-enabling creation on the older runtime, follow
-  [Tern creation on every managed rollback](UPGRADE_ROLLBACK.md#tern-creation-on-every-managed-rollback).
+  Tern creation on every managed rollback.
 
 ## ADR-044 — Bounded automatic infrastructure recovery on the same candidate
 
@@ -2755,7 +2763,7 @@ media (2026-11-09).
   color. README media and the visual lane are pinned to dark; the browser lanes pin dark and
   `apps/web/e2e/theme.e2e.ts` proves light and a scheme change without reload.
 - **Type is Geist.** `scripts/vendor-geist.ts` subsets the upright, italic, and mono variable
-  faces from the SHA-256-pinned upstream release (OFL-1.1, no reserved font name) into
+  faces from the SHA-256-pinned upstream release (no reserved font name) into
   `apps/web/src/fonts/geist/` with a manifest of digests. The build emits content-hashed files
   and `@font-face` rules; the two upright faces (58 KB) join the precached shell and are
   preloaded, the italic is cached on first use, and `font-display: swap` keeps text visible. A
@@ -2820,7 +2828,48 @@ baseline and embedded client provenance do not change.
 - Before the next campaign, checksum-verify the Studio lane toolchain, regenerate the installed
   release-driver plist while drained, and seed `~/.local/lib/omp-session-gateway/bun/v1.4.5/bun`.
   Prepare the retained Mac, Linux provisioner and Windows guest from the new pins
-  ([host preparation](RELEASE.md#bun-145-host-preparation-before-the-next-campaign)).
+  (host preparation).
 - `install` records the exact Bun executable running it, so re-run `install` under the intended
   persistent Bun to move an existing service. `rollback` selects a retained gateway payload and
   uses the Bun running the rollback command, not the predecessor's original Bun.
+
+## Fork decision: keep Persephone outside collaboration authority
+
+The [messaging CLI](../apps/persephone/README.md) is a separate workspace and
+process, not a new route, role or session link in the browser gateway. It owns
+its RPC children, private state and transport allowlists. It cannot attach to
+gateway sessions. RoboOMP runs as a separate, explicitly provisioned service.
+This fork decision does not change upstream release qualification or pins.
+
+### Personal messaging policy
+
+The [messaging reader](../apps/persephone/docs/messaging.md) translates a documented
+subset of Hermes settings into independent profiles. It is not a second agent
+runtime. Existing explicit profiles retain their defaults. Conversation routing and
+per-chat controls live in the CLI; OMP alone manages transcript entries through RPC.
+DM pairing uses a separate private database so approval never takes the listener's
+session lock. Public Discord, Discussions and RoboOMP inherit no personal grants.
+Neither the HTTP directory nor any model can approve pairings, change who is admitted
+or choose a home delivery destination.
+
+---
+
+## ADR-051 — Offered under AGPLv3 with one credits file
+
+**Status:** Accepted; retires ADR-010
+
+**Date:** 2026-12-14
+
+**Context:** The daemon and the browser bundle are assembled from pinned external code, so someone
+else's work ships inside every artifact. The engineering-host campaigns that generated a
+per-artifact record of that assembly are gone.
+
+**Decision:** Persephone is offered under the GNU Affero General Public License v3.0, whose text
+sits in `LICENSE`. Credit for external work lives in one place, `docs/dependencies.md`: it states
+that each bundled, vendored, and served component is included under the overarching project AGPLv3
+License, then reproduces the copywrite, attribution, and notice its authors carry.
+`omp-gateway install` stages `LICENSE`, `docs/dependencies.md`, and `bun.lock`.
+
+**Consequences:** One file answers where credit is owed. The staged payload digest covers the
+credits file, so a missing or edited credit fails an install closed. A reader follows the source
+link under each entry to reach what a component's own authors publish.

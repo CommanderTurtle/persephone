@@ -1,7 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkChangelogFragment } from "./release-policy.ts";
 import { HANG_DEADLINE_MS } from "../apps/gateway/test/test-support.ts";
 
 const rootPath = fileURLToPath(new URL("../", import.meta.url));
@@ -9,26 +8,14 @@ const rootPath = fileURLToPath(new URL("../", import.meta.url));
 const required = [
   "README.md",
   "AGENTS.md",
-  "CHANGELOG.md",
-  "changelog.d/README.md",
   "LICENSE",
-  "NOTICE.md",
-  "SECURITY.md",
-  "CONTRIBUTING.md",
-  "CODE_OF_CONDUCT.md",
-  "THIRD_PARTY_NOTICES.md",
-  "UPSTREAM.lock.json",
   "docs/ARCHITECTURE.md",
-  "docs/COMPATIBILITY.md",
   "docs/DECISIONS.md",
   "docs/OMP_INTEGRATION.md",
   "docs/OPERATIONS.md",
   "docs/PROTOCOL.md",
-  "docs/RELEASE.md",
-  "docs/RELEASE_STATUS.md",
   "docs/SECURITY.md",
-  "docs/TEST_PLAN.md",
-  "docs/UPGRADE_ROLLBACK.md",
+  "docs/dependencies.md",
   "schemas/omp-host-registry.schema.json",
   "schemas/session-list.schema.json",
   "schemas/client-config.schema.json",
@@ -38,7 +25,6 @@ const required = [
   "schemas/launch-request.schema.json",
   "schemas/launch-response.schema.json",
   "schemas/sse-event.schema.json",
-  "schemas/upstream-lock.schema.json",
 ] as const;
 
 const forbiddenLegacy = [
@@ -65,33 +51,7 @@ async function walk(dir: string): Promise<string[]> {
 // Direct fetches in harness code are provider reads unless this exact target was reviewed.
 // Gateway/browser probes deliberately observe first-failure behavior; capability POSTs must not retry.
 const nonProviderFetches: Readonly<Record<string, readonly string[]>> = {
-  "android-acceptance.ts": ['"/api/v1/sessions/" + id + "/launch"', '"/api/v1/sessions"', 'new URL("/api/v1/sessions"'],
-  "android-collab-smoke.ts": ['`${options.origin}/api/v1/sessions`'],
-  // The caller's owned adb-forwarded Chrome endpoint, never a provider request; and the phone's
-  // single no-cors reachability probe of the public collaboration relay host (opaque, never read).
-  "android-device.ts": ['"http://127.0.0.1:" + port + "/json/version"', "${JSON.stringify(COLLAB_RELAY_PROBE_URL)}"],
-  "android-leak-sweep.ts": ['origin + "/api/v1/sessions"'],
-  // Owned coordinator/source probes and browser-direct grant/launch actions, never subscription
-  // endpoints or providers. Status POST keeps the endpoint out of URLs; action POSTs must not retry.
-  "android-push-runtime.ts": [
-    '`${identity.origin}/api/v1/sessions`', '`${identity.origin}/api/v1/push/config`', "'/api/v1/sessions'", "'/api/v1/sessions/'+${JSON.stringify(fixture.instanceId)}+'/launch'",
-    '`${role === "remote" ? remote.origin : identity.origin}/api/v1/sessions`',
-    '`${identity.origin}/api/v1/health`',
-    '"/api/v1/push/fleet/status"',
-    '${JSON.stringify(remote.origin)} + "/api/v1/notification-grants/" + row.grantId + "/revoke"',
-    '${JSON.stringify(remote.origin)} + "/api/v1/sessions/" + ${JSON.stringify(remoteSession.instanceId)} + "/launch"',
-  ],
   "browser-journey.ts": ['"/api/v1/sessions"', '"/api/v1/sessions/" + target.instanceId + "/launch"'],
-  "device-cloud-runtime.ts": ['`${origin}/`', '`${origin}/api/v1/sessions`', '`${origin}/api/v1/sessions/${encodeURIComponent(session.instanceId)}/launch`'],
-  // Single-shot latency and stream measurements of the isolated loopback gateway; a retry would skew them.
-  "gateway-endurance.ts": ['`${base}${path}`', '`${base}/api/v1/events`'],
-  // Readiness probe of its own isolated loopback gateway; the loop itself retries until ready.
-  "omp-lifecycle-development.ts": ['`${origin}/api/v1/health`'],
-  "post-release-smoke.ts": ['`${config.http.publicOrigin}/api/v1/sessions`', '`http://127.0.0.1:${port}/json/list`'],
-  "relay-soak.ts": ['`${config.gatewayOrigin}/api/v1/sessions`', '`${config.gatewayOrigin}/api/v1/sessions/${encodeURIComponent(session.instanceId)}/launch`'],
-  "stable-qualification.ts": ['`${origin}/api/v1/sessions`', '`${origin}/api/v1/sessions/${encodeURIComponent(instanceId)}/launch`', '`http://127.0.0.1:${port}/api/v1/health`'],
-  // Single-shot local Percy session health; upload mode must never silently no-op.
-  "test-visual.ts": ['new URL("/percy/healthcheck"', 'new URL("/test/logs"'],
 };
 
 /** Consume the complete init object and the same dispatcher's immediately following GET gate. */
@@ -664,16 +624,6 @@ export function checkWorkflowBunVersions(name: string, text: string, packageMana
   return failures;
 }
 
-export function checkChangelogFile(path: string, source: string): string[] {
-  if (path.startsWith("changelog.d/") && path !== "changelog.d/README.md") {
-    return checkChangelogFragment(path, source);
-  }
-  if (path !== "CHANGELOG.md") return [];
-  const pending = source.match(/(?:^|\n)## \[Unreleased\]\n([\s\S]*?)(?=\n## \[|$)/u)?.[1];
-  if (pending === undefined) return ["CHANGELOG.md: missing [Unreleased] header"];
-  return pending.trim() ? ["CHANGELOG.md: [Unreleased] must be empty; add changelog.d/ fragments instead"] : [];
-}
-
 async function main(): Promise<void> {
   const errors: string[] = [];
   for (const rel of required) {
@@ -687,11 +637,10 @@ async function main(): Promise<void> {
   for (const file of await walk(rootPath)) {
     // Rules below name files with forward slashes; Windows `relative` returns backslashes.
     const rel = relative(rootPath, file).split(sep).join("/");
-    if (!/\.(?:md|json|jsonc|hujson|ts|tsx|yml|yaml|toml|sh|ps1)$/.test(file) && !["LICENSE", "NOTICE"].includes(rel) && !rel.startsWith("changelog.d/")) {
+    if (!/\.(?:md|json|jsonc|hujson|ts|tsx|yml|yaml|toml|sh|ps1)$/.test(file) && rel !== "LICENSE") {
       continue;
     }
     const text = await readFile(file, "utf8");
-    errors.push(...checkChangelogFile(rel, text));
     errors.push(...checkProviderReads(rel, text));
     errors.push(...checkUnsafeFinally(rel, text));
     errors.push(...checkDocumentTimers(rel, text));
@@ -749,7 +698,6 @@ async function main(): Promise<void> {
 
   for (const rel of [
     "package.json",
-    "UPSTREAM.lock.json",
     "schemas/omp-host-registry.schema.json",
     "schemas/session-list.schema.json",
     "schemas/client-config.schema.json",
@@ -759,7 +707,6 @@ async function main(): Promise<void> {
     "schemas/launch-request.schema.json",
     "schemas/launch-response.schema.json",
     "schemas/sse-event.schema.json",
-    "schemas/upstream-lock.schema.json",
   ]) {
     try {
       JSON.parse(await readFile(join(rootPath, rel), "utf8"));
@@ -773,50 +720,8 @@ async function main(): Promise<void> {
     errors.push(`package.json: expected name omp-session-gateway, got ${String(packageJson.name)}`);
   }
 
-  const dependabot = Bun.YAML.parse(await readFile(join(rootPath, ".github/dependabot.yml"), "utf8")) as {
-    updates?: Array<{
-      "package-ecosystem"?: string;
-      directory?: string;
-      ignore?: Array<{ "dependency-name"?: string }>;
-    }>;
-  };
-  const bunUpdates = dependabot.updates?.filter(update => update["package-ecosystem"] === "bun") ?? [];
-  if (bunUpdates.length !== 1 || bunUpdates[0]?.directory !== "/") {
-    errors.push("dependabot.yml: expected one root Bun ecosystem update");
-  }
-  if (dependabot.updates?.some(update => update["package-ecosystem"] === "npm") === true) {
-    errors.push("dependabot.yml: npm cannot maintain bun.lock; use the Bun ecosystem");
-  }
-  const collabClientPackage = JSON.parse(
-    await readFile(join(rootPath, "packages/collab-client/package.json"), "utf8"),
-  ) as { dependencies?: Record<string, string> };
-  const ignoredBunDependencies = new Set(
-    bunUpdates[0]?.ignore?.map(entry => entry["dependency-name"]).filter(name => name !== undefined),
-  );
-  for (const dependency of [
-    ...Object.keys(collabClientPackage.dependencies ?? {}),
-    "@types/bun",
-    "@playwright/test",
-    "@percy/cli",
-    "@percy/playwright",
-  ]) {
-    if (!ignoredBunDependencies.has(dependency)) {
-      errors.push(`dependabot.yml: ${dependency} must move with its pinned runtime owner, not Dependabot`);
-    }
-  }
-
-  // Fleet images may carry an older Bun. CI jobs must establish the pin unconditionally,
-  // and every workflow's setup and explicit version assertions must agree with packageManager.
-  const workflows = join(rootPath, ".github/workflows");
-  for (const name of await readdir(workflows)) {
-    if (!/\.ya?ml$/u.test(name)) continue;
-    const source = await readFile(join(workflows, name), "utf8");
-    errors.push(...checkWorkflowBunVersions(name, source, packageJson.packageManager));
-    errors.push(...checkWorkflowMergeQueue(name, source));
-  }
-
   const canonicalChecks: Array<[string, string]> = [
-    ["README.md", "# OMP Session Gateway"],
+    ["README.md", "<h1 align=\"center\">Persephone</h1>"],
     ["AGENTS.md", "Daemon: `omp-gatewayd`"],
     ["AGENTS.md", "PWA name: **OMP Sessions**"],
     ["AGENTS.md", "Default example tailnet tag: `tag:omp-session-gateway`"],

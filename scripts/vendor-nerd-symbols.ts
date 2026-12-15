@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,6 @@ const face = "SymbolsNerdFontMono-Regular.ttf";
 const family = "Symbols Nerd Font Mono";
 const maxChunkBytes = 80_000;
 const outputDirectory = join(root, "apps/web/src/fonts/nerd-symbols");
-const licenseDirectory = join(root, "licenses/fonts/nerd-fonts");
 
 const args = process.argv.slice(2);
 if (args.length !== 0 && (args.length !== 2 || args[0] !== "--source" || !args[1])) {
@@ -50,14 +49,11 @@ try {
     if (actual !== sha256) throw new Error(`font archive SHA-256 mismatch: expected ${sha256}, got ${actual}`);
     const archivePath = join(sourceDirectory, archive);
     await writeFile(archivePath, bytes);
-    await Bun.$`unzip -q ${archivePath} ${face} LICENSE README.md -d ${sourceDirectory}`;
+    await Bun.$`unzip -q ${archivePath} ${face} -d ${sourceDirectory}`;
   }
 
   const fontPath = join(sourceDirectory, face);
   const codepoints = JSON.parse(await Bun.$`${python} -c ${cmapScript} ${fontPath}`.text()) as number[];
-  const readme = await readFile(join(sourceDirectory, "README.md"), "utf8");
-  const iconSetTable = /^\| Icon set name[^\n]*\n(?:\|[^\n]*(?:\n|$))+/mu.exec(readme)?.[0];
-  if (iconSetTable === undefined) throw new Error("upstream README.md is missing its icon-set license table");
   await mkdir(outputDirectory, { recursive: true });
   for (const plane of [
     { name: "bmp", min: 0xE000, max: 0xF8FF, maxGlyphs: 160 },
@@ -89,28 +85,6 @@ try {
   for (const entry of await readdir(outputDirectory)) {
     if (entry.endsWith(".woff2") && !currentFiles.has(entry)) await rm(join(outputDirectory, entry));
   }
-  await mkdir(licenseDirectory, { recursive: true });
-  await copyFile(join(sourceDirectory, "LICENSE"), join(licenseDirectory, "LICENSE"));
-  await writeFile(join(licenseDirectory, "ICON_SETS.md"), `# Nerd Fonts icon-set attributions
-
-Source: [Nerd Fonts ${version}](https://github.com/ryanoasis/nerd-fonts/tree/${version}),
-\`${archive}\` README.md. The upstream icon-set table is reproduced verbatim below;
-Nerd Fonts' MIT license is retained in the adjacent \`LICENSE\`.
-
-${iconSetTable}
-## CC BY 4.0 attribution
-
-- Font Awesome 6.5.1 by Fonticons, Inc. (<https://fontawesome.com>),
-  from <https://github.com/FortAwesome/Font-Awesome/tree/6.5.1>,
-  licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-- Codicons 0.0.45 by Microsoft and contributors,
-  from <https://github.com/microsoft/vscode-codicons>,
-  licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-
-Local modifications: Private Use Area-only subsets split by unicode-range, hinting
-removed, and converted to WOFF2 by \`scripts/vendor-nerd-symbols.ts\`. No endorsement
-by the upstream authors is implied.
-`);
   console.table(sizes);
   console.log(`Total: ${chunks.length} chunks, ${sizes.reduce((sum, chunk) => sum + chunk.glyphs, 0)} glyphs, ${sizes.reduce((sum, chunk) => sum + chunk.bytes, 0)} bytes`);
 } finally {

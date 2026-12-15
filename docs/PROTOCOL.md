@@ -436,7 +436,7 @@ Every state transition is durably written and `fsync`-committed to `<stateDir>/s
 | `503` | `ledger_unavailable` | Creations `POST`, Status `GET` | Ledger validation, read, or atomic write failed. |
 | `500` | `internal_error` | All routes | Unhandled server exception boundary. |
 
-- Browser watching: the browser never retries `POST /api/v1/session-creations` automatically; it polls status serially and holds at most one capability-free paused intent in memory so **Check creation** can inspect status or explicitly replay the identical `clientOperationId` ([OMP Sessions PWA](ARCHITECTURE.md#14-omp-sessions-pwa), [Creating a session in Tern](../apps/web/README.md#creating-a-session-in-tern)).
+- Browser watching: the browser never retries `POST /api/v1/session-creations` automatically; it polls status serially and holds at most one capability-free paused intent in memory so **Check creation** can inspect status or explicitly replay the identical `clientOperationId` ([OMP Sessions PWA](ARCHITECTURE.md#14-omp-sessions-pwa), Creating a session in Tern).
 
 ### Background alerts
 
@@ -631,7 +631,7 @@ function startCollabWithCapability(
 - Gateway probe: `probeGateway(signal)` returns `Promise<GatewayProbeResult>` (`"healthy" | "unavailable" | "forbidden"`, defaulting to `GET /api/v1/health` when omitted and `GET <source>/api/v1/sessions` in **OMP Sessions**); `"forbidden"` sets `gatewayHealth.state = "forbidden"` (`PathHealthState`) and halts relay refresh and automatic probe retries until a foreground or online transition.
 - Host UI responses: submitted host UI responses stay disabled until `ui-request-end`, resend after a fresh welcome, and accept a targeted `ui-request-end` as an idempotent acknowledgement.
 - Photo prompts: writable **Control** photo prompts use OMP's encrypted v3 `{ t: "prompt", text, images }` relay frame (`<= 4` normalized `ImageContent` `image/jpeg` blocks `<= 1` MiB each, supplying `"Please inspect this photo."` or `"Please inspect these photos."` when text is empty and keeping staged drafts until a post-baseline `collab-prompt` transcript echo arrives).
-- Speech and media bounds: `browserRecognitionEnabled` gates Web Speech input; recognizer and image bounds are in [Embedded integration](../packages/collab-client/README.md#embedded-integration) and user flows in [View and Control](USAGE.md#view-and-control).
+- Speech and media bounds: `browserRecognitionEnabled` gates Web Speech input; recognizer and image bounds are in Embedded integration and user flows in [View and Control](USAGE.md#view-and-control).
 
 ## 6. Capability lifetime
 
@@ -646,6 +646,6 @@ How do revisions, epochs, and source keys order concurrent updates across the ga
 - SSE liveness and freeze: `GET /api/v1/events` sends `keepalive` every 5 seconds; 12 seconds of silence closes the stream while keeping last-seen metadata in memory, using 4-second initial and 20-second recovery snapshot timeouts with upper-half jittered retry caps (`1`, `2`, `4`, `8`, `16`, `30` seconds), and Page Lifecycle `freeze` closes the stream cleanly until visible resume ([Availability behavior](ARCHITECTURE.md#5-availability-behavior)).
 - Shell updates: service-worker upgrades cache the full shell before `skipWaiting` and `clients.claim()` without navigating windows, idle pages reload after 1 second on `controllerchange`, and `GET /update/` serves the `no-store` `/` shell and scrubs to `/` ([Shell updates and caching](ARCHITECTURE.md#shell-updates-and-caching)).
 - Launch and removal races: launch requests send the observed `generation`; mismatches return `409 generation_mismatch` with no capability, removed and TTL-expired sessions both return `404 not_found`, and session removal while opening resets the view with a generic notice.
-- Source keys in memory: the browser addresses sessions by `SourceKey = id + "\0" + origin`, `SessionRef = { sourceKey, instanceId, generation, requestId? }`, and map key `sourceKey + "\0" + instanceId`, never concatenating `SourceKey` into `instanceId` or sending it on the wire (device-local triage keys in [Browser storage](../apps/web/README.md#browser-storage)).
+- Source keys in memory: the browser addresses sessions by `SourceKey = id + "\0" + origin`, `SessionRef = { sourceKey, instanceId, generation, requestId? }`, and map key `sourceKey + "\0" + instanceId`, never concatenating `SourceKey` into `instanceId` or sending it on the wire (device-local triage keys in Browser storage).
 - Remote source polling: remote `fleet.targets` never open `EventSource` streams; each polls `GET <origin>/api/v1/sessions` with `{ mode: "cors", credentials: "omit", cache: "no-store", redirect: "error", signal }` ([Fleet sources](ARCHITECTURE.md#fleet-sources)).
 - Remote response parsing and epochs: remote session-list bodies use `JSON.parse` plus `parseSessionListResponse` (duplicate keys follow `JSON.parse` last-key-wins rather than `parseJsonFrame`); within one remote epoch, the latest completed response is authoritative across lower revisions after a remote daemon restart, and `revision` is never compared across sources.

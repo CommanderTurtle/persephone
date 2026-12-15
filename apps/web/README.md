@@ -1,6 +1,6 @@
 # `apps/web`
 
-This package gives contributors the source layout, browser storage ownership, service-worker caching rules, UI controllers, and test commands for the **OMP Sessions** Progressive Web App (PWA). Paths under `src/`, `test/`, `e2e/`, `visual/`, and `playwright*.config.ts` are relative to `apps/web/`; paths under `scripts/`, `docs/`, `packages/`, `assets/`, `licenses/`, and `THIRD_PARTY_NOTICES.md` are relative to the repository root.
+This package gives contributors the source layout, browser storage ownership, service-worker caching rules, UI controllers, and test commands for the **OMP Sessions** Progressive Web App (PWA). Paths under `src/`, `test/`, `e2e/`, and `playwright*.config.ts` are relative to `apps/web/`; paths under `scripts/`, `docs/`, `packages/`, `assets/`, and `docs/dependencies.md` are relative to the repository root.
 
 The PWA renders session metadata and launches the pinned Oh My Pi (OMP) collaboration client in memory; a View or Control link is a bearer secret, called a capability in the contracts.
 
@@ -15,11 +15,13 @@ The dashboard never prefetches capabilities, stores them, or implements the coll
 | `src/fleet.ts` | DOM-free `GET /api/v1/client-config` bootstrap, browser-direct CORS polling (`FleetTransport`), fleet grant and recipient calls (`FleetNotificationTransport`), creation calls (`SessionCreationTransport`), and `localStorage` codecs. |
 | `src/fleet-worker-store.ts` | Service-worker IndexedDB store (`FleetWorkerStore`, database `omp-notification-ordering`, 2,000 ms open timeout) with in-memory fallback for Push v2 and Push v3 ordering and tombstones. |
 | `src/icons.ts` | Inline SVG icon factory (`createIcon`) on a 20 px grid with normalized `pathLength="1"` strokes. |
+| `src/persephone.ts` | The Persephone mark (`mountPersephone`): `#gateway-mark` and the `.wisp` indicator, kept out of the diffed list and the embedded client, tracking the active working/queue/held row and travelling between the directory and a tray with `position()`, `enter()` and `leave()` across a view transition. |
 | `src/service-worker.ts` | Versioned shell and lazy-font caching, Push v2 and Push v3 reduction and app-badge updates, in-page notification click routing (`routeInPage`), and navigation-free activation. |
 | `src/session-creation.ts` | `SessionCreationController` wizard trays, 120-second status watching, 1-hour explicit `POST` replay, and memory-only **First task** draft holder. |
+| `src/session-finder.ts` | `sessionFinder` search tray over the live directory: matches by title or detail and opens the chosen session; the query is never persisted. |
 | `src/tray.ts` | `createTray` controller over `<dialog id="tray" closedby="closerequest">`: up-to-three-panel modal stack, non-modal **Undo** status row, grip drag, height transitions, and request-tray promotion. |
 
-`src/index.html`, `src/styles.css`, `src/manifest.webmanifest`, and `src/fonts/` supply the HTML shell, Signal stylesheet, web app manifest, and vendored font subsets compiled by `scripts/build-web.ts`.
+`src/index.html`, `src/styles.css`, `src/persephone.css`, `src/manifest.webmanifest`, and `src/fonts/` supply the HTML shell, the Signal-derived stylesheet, the dark Persephone token layer, the web app manifest, and the vendored font subsets compiled by `scripts/build-web.ts`. That build also turns `src/persephone.txt`, a Braille-glyph portrait, into one dashed SVG path exposed as `--silhouette` in the generated stylesheet — decorative only, no selectable text and no per-frame JS — and copies `src/persephone-icon.png`, which `src/index.html` embeds in its inline SVG, and `src/magma.svg` into the served shell.
 
 ## Browser storage
 
@@ -29,8 +31,7 @@ Every persistent browser record is metadata-only and holds no capability.
 |---|---|---|---|
 | `omp.sessions.held-asks.v2` (`localStorage`) | `src/fleet.ts`, `src/app.ts` | `{ sourceId, sourceOrigin, instanceId, requestId, heldAt }` array; no capability, title, path, model, prompt, or transcript. | 100 records, 512,000 UTF-16 chars |
 | `omp.sessions.dismissed.v2` (`localStorage`) | `src/fleet.ts`, `src/app.ts` | `{ sourceId, sourceOrigin, instanceId, generation, dismissedAt }` array; no capability, title, path, model, prompt, or transcript. | 100 records, 512,000 UTF-16 chars |
-| `omp.sessions.held-asks.v1`, `omp.sessions.dismissed.v1` (`localStorage`) | `src/fleet.ts` (`readSourceRecords`) | Pre-fleet local triage records with no capability; migrated to `sourceId: "local"` and deleted only after `.v2` write succeeds. | 100 records, 512,000 chars on read |
-| `omp.sessions.first-run.v1` (`localStorage`) | `src/app.ts` (`readFirstRunStep`) | `{ "version": 1, "step": "alerts" \| "modes" \| "done", "updatedAt": "<ISO timestamp>" }`; no capability, session ID, or permission state. | 128 UTF-16 chars |
+| `omp.sessions.first-run.v1` (`localStorage`) | `src/app.ts` (`readFirstRunStep`) | `{ "version": 1, "step": "connected" \| "alerts" \| "modes" \| "done", "updatedAt": "<ISO timestamp>" }`; no capability, session ID, or permission state. | 128 UTF-16 chars |
 | `omp.sessions.creation-prefs.v1` (`localStorage`) | `src/fleet.ts`, `src/session-creation.ts` | `{ version: 1, choices: [{sourceId, sourceOrigin, projectId, workingCopyId, profileId, updatedAt}] }`; no capability, operation ID, path, or **First task**. | 8 records, 16 KiB (`16,384` bytes) |
 | `omp-notification-ordering` (`IndexedDB`, store `state`, key `"worker"`) | `src/fleet-worker-store.ts`, `packages/protocol` | `FleetWorkerState` counters, sequences, and per-session or per-request integer maps (`marks`, `touched`, `tombstones`, `shown`, `asks`); no capability, title, path, or push body. | 2,048 entries per map, 30-minute tombstones |
 
@@ -42,8 +43,8 @@ Source-bound `localStorage` records for removed or origin-rebound hosts are prun
 
 `scripts/build-web.ts` compiles `src/service-worker.ts` with a content-hashed cache name (`omp-sessions-shell-<sha256-12>`) and two asset allowlists:
 
-- On `install`, `__SHELL_ASSETS__` precaches hashed `app.<hash>.js`, `app.<hash>.css`, `collab-client.<hash>.js`, `collab-client.<hash>.css`, and the upright Geist and Geist Mono WOFF2 faces.
-- On first fetch, `__LAZY_ASSETS__` caches content-hashed Symbols Nerd Font Mono WOFF2 chunks (Private Use Area `unicode-range` subsets) and the italic Geist WOFF2 face in the active shell cache, serving them cache-first thereafter.
+- On `install`, `__SHELL_ASSETS__` precaches hashed `app.<hash>.js`, `app.<hash>.css`, `collab-client.<hash>.js`, `collab-client.<hash>.css`, and the two Fira Code console faces (`fira-code-400`, `fira-code-600`), which `src/index.html` also preloads as fonts.
+- On first fetch, `__LAZY_ASSETS__` caches the highlight and diagram workers, the content-hashed Symbols Nerd Font Mono WOFF2 chunks (Private Use Area `unicode-range` subsets), and every Geist face (upright, italic, and mono) into the active shell cache, serving them cache-first thereafter.
 - On `fetch`, the worker bypasses non-`GET` requests, document navigations (`request.mode === "navigate"`), cross-origin requests, URLs with a query string, `/api/`, `/client/`, `/collab/`, `/internal/`, and any pathname outside those two allowlists.
 
 Activation deletes older `omp-sessions-shell-*` caches and calls `clients.claim()` without navigating open windows; idle pages reload themselves after 1 second ([Shell updates and caching](../../docs/ARCHITECTURE.md#shell-updates-and-caching)). Runtime assets are strictly first-party, with no remote fonts, analytics, third-party scripts, or CDNs.
@@ -54,11 +55,11 @@ request before opening **Control**; unrecognized notification data only focuses 
 
 ## Appearance
 
-`src/styles.css` implements the Signal tokens from [Brand and UI specification](../../docs/BRANDING.md) on `:root`, dark by default with `prefers-color-scheme: light` overrides. To theme the embedded client without colliding with its tokens, `src/app.ts` sets `--gateway-*` custom properties on `.gateway-shell` and inserts `collab-client.<hash>.css` ahead of `app.<hash>.css`.
+`src/styles.css` implements the Signal tokens from [Brand and UI specification](../../docs/BRANDING.md) on `:root`, dark by default with `prefers-color-scheme: light` overrides. `src/persephone.css` then overrides the ground and surface tokens for the Persephone theme, leaving the status colours and the collaboration client's palette bridge intact. To theme the embedded client without colliding with its tokens, `src/app.ts` sets `--gateway-*` custom properties on `.gateway-shell` and inserts `collab-client.<hash>.css` ahead of `app.<hash>.css`.
 
-Regenerate the vendored Geist subsets with `bun scripts/vendor-geist.ts` and the Nerd Fonts v3.5.1 PUA chunks with `bun scripts/vendor-nerd-symbols.ts` (each verifies a SHA-256 archive or accepts `--source <directory>`, requires `pyftsubset` on `PATH` and Python `fontTools` with Brotli — optionally selected via `FONTTOOLS_PYTHON=<python-bin>` — and caps chunks at 160 populated BMP PUA glyphs or 768 plane-15 glyphs).
+Regenerate the vendored Geist subsets with `bun scripts/vendor-geist.ts` and the Nerd Fonts v3.5.1 PUA chunks with `bun scripts/vendor-nerd-symbols.ts` (each verifies a SHA-256 archive or accepts `--source <directory>`, requires `pyftsubset` on `PATH` and Python `fontTools` with Brotli — optionally selected via `FONTTOOLS_PYTHON=<python-bin>` — and caps chunks at 160 populated BMP PUA glyphs or 768 plane-15 glyphs). Fira Code is vendored whole under `src/fonts/fira-code/`, and `scripts/build-web.ts` reads only its `Regular` and `SemiBold` weights.
 
-Render raster icons (`src/*.png`), `src/badge-96.png`, and social artwork (`assets/*.png`) with `bun run media:brand`; licenses and attributions are in `licenses/fonts/` and `THIRD_PARTY_NOTICES.md`.
+Render raster icons (`src/*.png`), `src/badge-96.png`, and social artwork (`assets/*.png`) with `bun run media:brand`; attribution for every vendored face and bundled dependency is in [Dependency credits](../../docs/dependencies.md).
 
 ## Motion
 
@@ -68,7 +69,7 @@ A same-scope transition from a non-empty waiting or held queue to all clear sets
 
 ## Trays
 
-`src/tray.ts` drives `<dialog id="tray" closedby="closerequest">` (`src/index.html:64`) with an up-to-three-panel modal stack (`showModal()`). Intercepting `cancel` pops child panels or invokes `onBack`, `close` restores modality after non-cancelable consecutive Chromium close requests, exit waits for `transitionend` with a fallback, and root panels light-dismiss on outside clicks.
+`src/tray.ts` drives `<dialog id="tray" closedby="closerequest">` (`src/index.html:88`) with an up-to-three-panel modal stack (`showModal()`). Intercepting `cancel` pops child panels or invokes `onBack`, `close` restores modality after non-cancelable consecutive Chromium close requests, exit waits for `transitionend` with a fallback, and root panels light-dismiss on outside clicks.
 
 In `src/app.ts`, **Hide** opens `#tray` non-modally (`show()`, `role="status"`) for a 5-second **Undo** window paused on hover or focus. **Open request** mounts `packages/collab-client` at roughly 72% of the visual viewport, and **Expand** calls `tray.promote()` to reparent `.gateway-shell` and its client `#root` into `document.body` at `/client/` without remounting or dropping its socket or draft.
 
@@ -90,15 +91,13 @@ For fleet notifications (background Web Push alerts from other hosts via the hom
 
 The optional **First task** (at most 8,000 Unicode code points and 32 KiB) stays in page memory and passes once through `takeInitialPromptDraft` into an empty writable **Control** composer after ordinary OMP discovery and launch, never auto-sending.
 
-## Synthetic visual review
+## Deterministic fixtures
 
-From the repository root, `bun run test:visual` builds `apps/web/dist/` and runs `visual/dashboard.visual.ts` (`playwright.visual.config.ts`) across 21 deterministic synthetic snapshots (seven states at `390×844`, `810×1080`, and `1280×800`) from `e2e/synthetic-product-fixture.ts` without starting Percy or requiring a token (`visual/snapshot-safety.test.ts` checks the serializer guards).
-
-`bun run test:visual:percy` uploads those 21 guarded snapshots when `PERCY_TOKEN` and native Node.js (24.22.0 LTS in CI) are on `PATH` for the Percy CLI while builds and workers run on Bun 1.4.5; serialization guards and preflight rules are in [BrowserStack and Percy visual review](../../docs/BROWSERSTACK.md).
+Every suite runs against `e2e/fixture-server.ts`, which serves `e2e/synthetic-product-fixture.ts`: a synthetic gateway and pinned client with fixed sessions, no real OMP, no token, and no network. `directory-stability.e2e.ts` drives heartbeat upserts through `installSilentWebSocket`, and `transcript.e2e.ts` pushes fenced Mermaid (six diagram types), math and escaped source through `__ompSyntheticSocket` into the live transcript.
 
 ## Tests
 
-After `bun install --frozen-lockfile` and `bunx playwright install` (see [Contributing](../../CONTRIBUTING.md#build-from-source)), run `bun --cwd=apps/web run typecheck` and `bun test apps/web/test` from the repository root.
+After `bun install --frozen-lockfile` and `bunx playwright install`, run `bun --cwd=apps/web run typecheck` and `bun test apps/web/test` from the repository root.
 
 Run the Chromium mobile lane (`playwright.config.ts`) with `bun run test:browser`, the cross-engine `@core` lane (`playwright.compat.config.ts`) with `bun run test:browser:compat`, or one suite with:
 
@@ -111,6 +110,7 @@ bun run build && bun scripts/test-browser.ts apps/web/e2e/trays.e2e.ts
 | `availability-lifecycle.e2e.ts` | Local and remote fault ownership, `403` withdrawal, retained empty clocks, cross-host triage notices, and bfcache revalidation. |
 | `client-refresh.e2e.ts` | Embedded collaboration client refresh behavior in **View** and **Control** across phone and desktop viewports. |
 | `desktop-layout.e2e.ts` | Narrow directory column and widened `60rem` collaboration shell alignment on desktop viewports (`@core`). |
+| `directory-stability.e2e.ts` | Ten heartbeat upserts removing no directory nodes across a list transition, exactly one launch per press spanning an unchanged heartbeat, and label reset without releasing a pending action. |
 | `embedded-progress.e2e.ts` | Chunked join and reconnect progress, pre-live gateway or relay outages in request trays, and first-draft non-submission. |
 | `first-run.e2e.ts` | Three-step introduction, step resume, skip/Escape dismissal, corrupt-storage suppression, and queue-to-all-clear arrival gates (`OMP_FIRST_RUN_SCREENSHOTS=<dir>`). |
 | `fleet.e2e.ts` | Two-origin CORS polling and launches, credential omission, forbidden remote traffic audit, offline grace, and bootstrap recovery. |
@@ -122,5 +122,6 @@ bun run build && bun scripts/test-browser.ts apps/web/e2e/trays.e2e.ts
 | `session-creation.e2e.ts` | **New session** wizard, terminal errors, 1-hour lost-acknowledgement replay, memory-only **First task**, and remote CORS creation (`OMP_CREATION_SCREENSHOTS=<dir>`). |
 | `software-keyboard.e2e.ts` | Visual-viewport software-keyboard avoidance and zoom-free mobile composer sizing (`@core`). |
 | `theme.e2e.ts` | Live dark/light system scheme switching and 4.5:1 text contrast across Signal surfaces (`@core`). |
+| `transcript.e2e.ts` | **Find a session** (`Ctrl+K`) over live sessions with prompt browsing and no saved query, then transcript rendering of math, escaped source, highlighting and six local Mermaid diagram types pushed over `__ompSyntheticSocket`. |
 | `trays.e2e.ts` | Modal stack, paused **Undo**, ~72% request tray and full-screen promotion, and multi-section **Hold → next** (`OMP_TRAY_SCREENSHOTS=<dir>`). |
 | `update.e2e.ts` | Immediate worker claim, 1-second idle directory reload, and deferred updates during active launches, routed alerts, or sessions (`@core`). |

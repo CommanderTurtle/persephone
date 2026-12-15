@@ -104,6 +104,15 @@ function fileExists(absolutePath: string): boolean {
   }
 }
 
+/** A link with no fragment may address a directory; the host renders it as a tree listing. */
+function isDirectory(absolutePath: string): boolean {
+  try {
+    return statSync(absolutePath).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 async function childReadmes(parentDir: string): Promise<string[]> {
   const entries = await readdir(join(rootPath, parentDir), { withFileTypes: true });
   return entries
@@ -121,10 +130,7 @@ async function scannedMarkdownFiles(): Promise<string[]> {
     .sort();
   return [
     "README.md",
-    "CONTRIBUTING.md",
-    "SECURITY.md",
     ...docsFiles,
-    "docs/media/README.md",
     ...(await childReadmes("apps")),
     ...(await childReadmes("packages")),
   ];
@@ -161,11 +167,11 @@ test("extractMarkdownLinks skips fenced code blocks and external schemes", () =>
     "~~~sh",
     "# [also ignored](nope.md)",
     "~~~",
-    "[omp-lock]: UPSTREAM.lock.json",
+    "[bun-lock]: bun.lock",
   ].join("\n");
   expect(extractMarkdownLinks(markdown)).toEqual([
     { line: 1, target: "docs/USAGE.md#the-directory" },
-    { line: 10, target: "UPSTREAM.lock.json" },
+    { line: 10, target: "bun.lock" },
   ]);
 });
 
@@ -209,7 +215,7 @@ test("every relative Markdown link and heading fragment resolves", async () => {
       const fragment = hashIndex >= 0 ? target.slice(hashIndex + 1) : undefined;
       const targetPath = rawPath === "" ? sourcePath : resolve(dirname(sourcePath), rawPath);
 
-      if (!fileExists(targetPath)) {
+      if (!fileExists(targetPath) && !(fragment === undefined && isDirectory(targetPath))) {
         broken.push(`${file}:${line} → ${target}`);
         continue;
       }

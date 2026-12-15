@@ -40,10 +40,100 @@ test("the directory and an open request follow the system color scheme", { tag: 
     await expect(client).toHaveCSS("color", "rgb(11, 11, 12)");
 
     await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(0, 0, 0)");
+    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(11, 11, 12)");
     await expect(page.locator("#directory-title")).toHaveCSS("color", "rgb(245, 245, 243)");
-    await expect(client).toHaveCSS("background-color", "rgb(17, 17, 19)");
+    await expect(client).toHaveCSS("background-color", "rgb(23, 23, 23)");
     await expect(client).toHaveCSS("color", "rgb(245, 245, 243)");
+  } finally {
+    await fixture.stop();
+  }
+});
+
+test("the session indicator stays clear of phone controls and respects reduced motion", async ({ page }) => {
+  const { ask: _, ...first } = session();
+  const fixture = await startDashboardFixture([
+    { ...first, inputRequired: false },
+    { ...first, inputRequired: false, title: "Second session", instanceId: "theme-companion-0002" },
+  ]);
+  try {
+    await installSilentWebSocket(page);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 320, height: 720 });
+    await page.goto(fixture.origin);
+    const row = page.getByRole("button", { name: "View Second session" });
+    await expect(row).toBeEnabled();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await row.focus();
+    const orb = page.locator(".wisp");
+    await expect.poll(async () => row.evaluate(button => {
+      const indicator = document.querySelector(".wisp")!.getBoundingClientRect();
+      const tile = button.querySelector(".session-tile")!.getBoundingClientRect();
+      return Math.abs(indicator.top + indicator.height / 2 - tile.top - 2) < 1
+        && Math.abs(indicator.left + indicator.width / 2 - tile.right + 3) < 1;
+    })).toBe(true);
+    await expect(orb).toHaveCSS("pointer-events", "none");
+    expect(await orb.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0);
+    expect(fixture.launchRequests).toHaveLength(0);
+  } finally {
+    await fixture.stop();
+  }
+});
+
+test("the portrait and ember follow the directory's motion preferences", async ({ page }) => {
+  const { ask: _, ...first } = session();
+  const fixture = await startDashboardFixture([{ ...first, inputRequired: false }]);
+  try {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto(fixture.origin);
+    await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", "/icon.svg");
+    await expect(page.locator("#gateway-mark image")).toHaveAttribute("href", "/persephone-icon.png");
+    await expect(page.locator(".empty-mark image")).toHaveAttribute("href", "/persephone-icon.png");
+    await expect(page.locator(".wordmark")).toHaveText("Persephone");
+    await expect(page.locator(".mark-dot")).toHaveCount(0);
+    const art = page.locator(".silhouette");
+    await expect(art).toHaveCSS("pointer-events", "none");
+    await expect(art).toHaveCSS("user-select", "none");
+    expect(await art.evaluate(node => {
+      const scan = getComputedStyle(node, "::after");
+      return [scan.animationName, scan.animationDuration, getComputedStyle(node).maskImage.startsWith("url(")];
+    })).toEqual(["scan", "5s", true]);
+    const row = page.locator(".working-row");
+    const orb = page.locator(".wisp");
+    await expect(row).toBeVisible();
+    await expect.poll(() => orb.evaluate(node => node.getBoundingClientRect().left)).toBeGreaterThan(0);
+    await row.focus();
+    await expect(page.locator(".wisp[data-flying]")).toBeVisible();
+    await expect(page.locator(".ember-trail").first()).toHaveCSS("pointer-events", "none");
+    await expect(page.locator(".ember-trail")).toHaveCount(0);
+    await expect(orb).not.toHaveAttribute("data-flying");
+
+    await page.locator("#settings").focus();
+    await expect(page.locator(".wisp[data-flying]")).toBeVisible();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(page.locator(".ember-trail")).toHaveCount(0);
+    await expect.poll(() => orb.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0);
+    expect(await page.evaluate(() => getComputedStyle(document.body, "::after").animationName)).toBe("none");
+    await expect.poll(() => art.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0);
+    expect(fixture.launchRequests).toHaveLength(0);
+  } finally {
+    await fixture.stop();
+  }
+});
+
+test("one indicator follows the request into chat and back", async ({ page }) => {
+  const fixture = await startDashboardFixture([session()]);
+  try {
+    await installSilentWebSocket(page);
+    await page.goto(fixture.origin);
+    await page.getByRole("button", { name: "Open request" }).click();
+    await expect(page.locator(".tray-header .wisp")).toBeVisible();
+    await page.getByRole("button", { name: "Expand to full screen" }).click();
+    await expect(page.locator(".shell-heading .wisp:not([data-flying])")).toBeVisible();
+    await expect(page.locator(".wisp")).toHaveCount(1);
+    await expect.poll(() => page.locator(".wisp").evaluate(node => node.getBoundingClientRect().top)).toBeGreaterThanOrEqual(0);
+    await expect(page.locator("#root .wisp")).toHaveCount(0);
+    await page.goBack();
+    await expect(page.locator("body > main > .wisp:not([data-flying])")).toBeVisible();
   } finally {
     await fixture.stop();
   }

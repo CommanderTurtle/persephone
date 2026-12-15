@@ -1,208 +1,255 @@
-<div align="center">
+<h1 align="center">Persephone</h1>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/logo.svg">
-  <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.svg">
-  <img src="assets/logo-light.svg" alt="" width="72" height="72">
-</picture>
+<p align="center">Obligatory greek goddess goth girl gateway compatibility layer for <a href="https://github.com/can1357/oh-my-pi">oh-my-pi</a>.</p>
 
-# OMP Session Gateway
+![Persephone](https://huggingface.co/sHEL1562/shelling/resolve/main/src/persephone-cropped.jpg)
 
-**Every live OMP session. One private page, in any modern browser.**
+Talk to your installed OMP from Discord, Slack, Teams, Signal or iMessage.
+Give a public Discord bot its own personality and tools, let a GitHub Discussions
+bot read one checkout, or run RoboOMP on repositories where you want it to work.
+Each runs under its own name, credentials and permissions.
 
-Keep using [Oh My Pi](https://github.com/can1357/oh-my-pi) in your terminal. OMP Session Gateway lists your collaboration-enabled sessions, shows which need you, and opens OMP's own encrypted **View** or **Control** client from your phone — no QR scans or per-session link copying.
+The messaging CLI lives in [apps/persephone](apps/persephone/README.md). It doesn't change OMP settings or require a running Hermes instance. The
+[session WebUI](#session-webui) is the only second process that runs independently of the messaging CLI.
 
-<img src="docs/media/omp-session-gateway-demo.gif" alt="Four live OMP sessions listed automatically in the private Sessions directory; a fifth appears on its own; when sessions start waiting for input the directory switches to Needs you and promotes the oldest request; Open request opens OMP's encrypted collaboration client on that exact request, which stays connected." width="900">
+## What she adds
 
-<sub>Synthetic product demo captured from the built app and pinned collaboration client (<a href="docs/media/README.md">capture provenance</a> · <a href="docs/media/omp-session-gateway-demo.mp4">MP4</a>).</sub>
+==TYPICAL==
 
-**[Get started](#get-started)** · **[Docs](docs/README.md)** · **[Security](docs/SECURITY.md)** · **[Compatibility](docs/COMPATIBILITY.md)** · **[Latest release](https://github.com/carrythroughsystems/omp-session-gateway/releases/latest)**
+The recent revamp is based around namely, five connectors:
 
-[![CI][ci-badge]][ci]
-[![Releases][release-badge]][releases]
-[![License][license-badge]][license]
+`Discord`, `Slack`, `Teams`, `Signal`, and `BlueBubbles` — based on [Hermes Configuration Schema](https://hermesagent.com/docs/user-guide/messaging) — snapshotted last at 12-15-2026 in the [docs/hermes](docs/hermes/README.md) tree. This folder of docs is only for Agent reference for persistent parity, and should not be relied on for actual persephone api, although it should be very similar.
 
-[ci]: https://github.com/carrythroughsystems/omp-session-gateway/actions/workflows/ci.yml
-[ci-badge]: https://img.shields.io/github/actions/workflow/status/carrythroughsystems/omp-session-gateway/ci.yml?branch=main&label=CI&labelColor=111113
-[releases]: https://github.com/carrythroughsystems/omp-session-gateway/releases
-[release-badge]: https://img.shields.io/github/v/release/carrythroughsystems/omp-session-gateway?filter=v*&label=release&color=29292D&labelColor=111113
-[license]: LICENSE
-[license-badge]: https://img.shields.io/github/license/carrythroughsystems/omp-session-gateway?color=29292D&labelColor=111113
+==GITHUB==
 
-Works with stock [OMP 18.1.20+](https://github.com/can1357/oh-my-pi/releases/tag/v18.1.20) — no fork or custom build.
+As well, persephone makes RoboOMP setups approachable. See the [apps/persephone/ROBO.md](apps/persephone/ROBO.md) documentation for self-hosted github PRs, and make your own GGG-bot (goddess goth girl, or any other based customization) just like [roboomp](https://github.com/roboomp). 
 
-</div>
+In addition, persephone has optional configurations to host multiple "discussion" robots to simulate activity whilst also remaining helpful. Make multiple configured personalities that point out potential issues and more! See [apps/persephone/DISCUSSIONS.md](apps/persephone/DISCUSSIONS.md) for documentation. 
 
+==DISCORD-PUBLIC==
 
-## How it works
+The final add is a realistic implementation of the official ompbot, best attempted to be made safe for public discord servers. The parity docs rely on initial research, where one can compare parity at [docs/RESEARCH.md](docs/RESEARCH.md). The tool schema is pretty close to the same purposefully. A bot with a shelf that will 'lol' at you or have personality changes not only because of the repeated system prompt, but Jev decision gating. More on this is in the technicals outlined within documentation.
 
-<div align="center">
-<img
-  src="docs/media/omp-session-gateway-product-flow.png"
-  alt="Three-step product flow: discover every live OMP session automatically, triage the oldest request that needs attention, and open the exact encrypted OMP collaboration session with View or Control."
-  width="1100"
->
-</div>
-
-1. **Discover automatically.** Every collaboration-enabled `omp` process on the host appears in **OMP Sessions**, the gateway's web app, on the next 10-second discovery poll. There is no per-session command, QR code, or link to copy.
-2. **The oldest request first.** When a session waits for input, **Needs you** names it and puts the oldest request at the top. The prompt itself stays in OMP.
-3. **One tap to the real session.** **Open request** opens OMP's own encrypted collaboration client on that exact request in **Control**; a tap on any live session opens it read-only in **View**. The link is fetched when you tap and is never stored.
-
-<details>
-<summary>Screens</summary>
-
-<p>
-  <img src="docs/media/01-all-clear.png" alt="OMP Sessions directory in the All clear state, showing a Live · 4 pill and four live sessions — three working and one idle — none waiting for input" width="300"><br>
-  <sub><strong>All clear:</strong> every live session listed automatically with no per-session setup.</sub>
+<p align="center">
+    <img src="docs/media/ompbot-fun.png" width="750" height="auto"
+    alt="Screenshot taken from the omp discord server, making a joke-ask to perform python development with the help of the burger king ordering AI helpdesk">
 </p>
-<p>
-  <img src="docs/media/02-needs-you.png" alt="Sessions directory in the Needs you state with two waiting requests: the oldest, Gateway auth hardening, is promoted to a hero card with Open request and Options actions, ahead of Release qualification and three live sessions" width="300"><br>
-  <sub><strong>Needs you:</strong> the oldest waiting request is promoted first with bounded metadata.</sub>
-</p>
-<p>
-  <img src="docs/media/03-open-request.png" alt="OMP's encrypted collaboration client opened on the exact request that was waiting for input" width="300"><br>
-  <sub><strong>Open request:</strong> one tap opens OMP's own encrypted collaboration client.</sub>
-</p>
+
+---
+
+## Technicals
+
+### Two products, one repo, one theme
+
+**Gateway half** (`apps/gateway` + `apps/web` + `packages/collab-client`): `omp-gatewayd` binds `127.0.0.1`, reads OMP's private discovery directory, and serves a metadata-only PWA. A View/Control capability is fetched from OMP at tap time and never stored. `apps/persephone/src/web.ts:36-45` just dynamic-imports `../../gateway/src/cli.ts` and calls `main(["serve", …])` — `persephone web` is the gateway, in-process, reading gateway config only ("no messaging profiles are read or started", `web.ts:9`).
+
+**Messaging half** (`apps/persephone`): YAML profiles (`config.ts` → `personal`, `discord-public`, `discussions`, `robomp`); personal transports are slack/signal/bluebubbles/teams/discord. Per addressed message, `launch.ts` spawns `omp --mode rpc --no-ui --no-title --no-prewalk`, with access-tier tool policy (`--no-tools --no-skills --no-rules --no-context-files`, or `--tools read,grep,glob[,edit,write]`, or full native policy — one branch swaps `--no-tools` for `--only-mcp`, see [Tools and MCP](#tools-and-mcp-on-a-public-shelf)), persona in `--system-prompt`, and persistence: personal profiles get `--session-dir <state>/sessions --session-id <uuid derived from profile+conversation+generation>`; public/discussions get `--no-session`. Env is an explicit allowlist (`launch.ts`).
+
+### The plugin question
+
+Nothing is installed into OMP. There is no plugin, no extension, no settings write, no `collab.autoStart`, no discovery-file publication. `rpc.ts:109-146` negotiates `protocolVersion: 2` and then sends `set_host_tools {tools: […]}`, and verifies the reply lists the same names (`"Host tools not installed"`). So OMP learns Persephone's tools **for the lifetime of that one RPC process**, and the tools execute on the CLI side: `shelf()` (read/search/recall), `computer()`, `_card`, `_draw`, `_react` (`agent.ts:24-54`).
+
+Consequence: **Persephone conversations are invisible to OMP Sessions.** The gateway lists interactive OMP processes that published a collab host (`/collab`, or `collab.autoStart` after interactive init — `docs/OMP_INTEGRATION.md`). A spawned `--mode rpc --no-ui` process publishes nothing, and its sessions live under Persephone's own state dir, not your `omp` session store. The note on "resume it in OMP and share it with `/collab`" is about *your* sessions, and reads as if it covers Persephone's. This is addressed further in [## Under the hood](#under-the-hood)
+
+### Multi-serve: two processes, not three
+
+`serve PROFILE ...` runs every named profile in **one** process: `cli.ts` maps profiles to concurrent tasks (`Promise.all`), each with its own `Gateway` + transport + `State` + pairing, and `robomp` profiles run `runRobo` under the same stop signal. Omitting names is rejected for `serve`; `list/plan/doctor` accept all. The three run-sections further down this page are three **profiles**, not three terminals: `bun run persephone serve discord slack lounge` is one process. Net layout: `persephone serve <all your connectors>` + one web process (or the installed `omp-gatewayd` service) = 2.
+
+The GitHub connectors compose the same way, because selection is by id and there is no per-kind flag: `persephone serve github1 github2` runs two Discussions bots, and `serve docs1 repo1` mixes Discussions with RoboOMP in the same process. Each `discussions` profile is one repository (`repo: owner/name`, one `tree`, its own `tokenEnv` and `login`) and each RoboOMP profile one provisioned instance ([ROBOOMP](apps/persephone/ROBO.md)). Ids must be unique; only *Discord* profiles are required to have distinct bot tokens, so two Discussions profiles can share one PAT env when the same bot owns both repos.
+
+Any connector's fatal error calls `halt()` and sets exit 1, i.e. co-served profiles die together (`cli.ts`). Profile locks in `state.ts` make per-profile services safe, so isolation is a service-manager choice, not a code change.
+
+### The spec, and the rework around `discord-public`
+
+The [research doc](docs/RESEARCH.md) is a good spec because it's a *surface* spec, not an architecture one: flat JSON-Schema tools with `additionalProperties: false`, one `action` enum, pixel-space input, screenshot-per-action, plain-text results, and bounds that look like they were read off a real schema (60 hits / 10 per file, ≤500 lines per read, ≤10 gallery images, ≤5 buttons, 3 reactions, 1-based `question`, Unicode emoji only, full-`<svg>` draw argument with no escaping burden).
+
+Persephone's computer-use tool centers around that any capable Linux distro, or Windows, can drive the mouse and keyboard over httpd using [macrohelp](https://github.com/CommanderTurtle/macrohelp), a rudimentary automation plugin relying on the appropriate backend.
+
+The implementation matches it closely, and where it verifies, it verifies in types: `tool.ts:9-25` emits draft-7 JSON Schema with `additionalProperties: false` and `schema.parse()` before every run; `computer.ts:7-30` reproduces all 12 actions with the same names/params; `card.ts:17-68` reproduces the block grammar (text with `thumbnail` XOR `button`, gallery ≤10 with caption/spoiler, separator `divider`/`large`, buttons ≤5, `accent`/`boxed`); `shelf.ts:137-203` reproduces `_read` (1-based, negative offset, `… N more lines; read again with offset N+1`) and `_search` (60/10 caps, narrowing hint).
+
+Better than the observed original, in three places: per-profile channel memory (`memoryDays` → `shelf.ts:133` renders dated author blocks; the doc's bot had no memory db, only a public archive), in-process Rust-regex search instead of shelling to ripgrep (`shelf.ts:53` refuses ripgrep switches and ambient config — no argv risk, no `rg` dependency), and `sharedScreenshots` plumbing so `share:true` both returns and attaches.
+
+On integration weight: this is about as light as that feature set gets — no DB (files + locks), no queue, no HTTP server on the messaging side, one spawn per turn, and the VM reached by URL-validated POSTs so the Discord token never crosses onto the machine the agent controls (`DESKTOP.md:76-81`, `computer.ts:40`). The cost of "spawn per turn" is cold-start latency and no cross-turn OMP context except the session files; the cost of `set_host_tools` over RPC v2 is that the tool surface is coupled to OMP's host-tools contract, which the `set_host_tools` reply check makes fail-closed rather than silent.
+
+### Running `discord-public` without the guest (computer)
+
+`computer` is optional on a public profile (`config.ts`). With the key absent, `agent.ts` never builds a `Desktop` channel: no container, no httpd bridge, no machine beyond this one. What remains is the shelf (`shelves` → `_read` / `_search` / `_recall`), channel memory (`memoryDays`, under the reserved `discord` state root) and the presentation tools you opt into — `reactions` on by default, `cards` and `drawings` off — and each of those renders on the CLI side, never in a guest. `persephone plan` prints `computer: false` for such a profile, which is the shape [examples/public.json](apps/persephone/examples/public.json) ships.
+
+Both drivers are explicit opt-ins too: `docker` needs the literal `allowGuestExecution: true` plus `image`, `network: none | persephone-*` and `runsc`, and `omarchy` needs an absolute `bridge` path to the httpd connector. The key alone implies nothing; `persephone doctor` is what proves the container image or the bridge endpoint is reachable.
+
+Likewise, web-use may be opted in, even without the computer, utilizing an MCP exposure to [localflame](https://github.com/CommanderTurtle/localflame), provided that it's already wired to Oh-My-Pi, giving the discord agent a means to run web searches or scrapes through firecrawl's docker and search through results using tags. See more info below
+
+### Tools and MCP on a public shelf
+
+Every access tier except `native-with-subagents` restricts built-ins: the bare tier is `--no-tools --no-skills --no-rules --no-context-files`, `read-host` adds `--tools read,grep,glob`, the writable tiers add `edit,write` (`launch.ts`). A profile with `mcp.only` takes a different branch: `--only-mcp <servers>` in place of `--no-tools`, because OMP's `--no-tools` also "load no MCP, LSP, extensions, custom tools or memory" — the two flags are alternatives, not layers. Names are OMP's own registrations, one to eight of them, and their tools arrive as `mcp__<server>__<tool>`.
+
+Dropping `--no-tools` re-enables built-ins, so an `mcp` profile names the ones it keeps in `mcp.tools`; leaving it unset keeps whatever your OMP settings already enable. `mcp.env` carries non-secret child configuration — the launcher passes an explicit env allowlist, so a stdio server that needs `FIRECRAWL_API_URL` would otherwise start blind — and it refuses the base keys (`PATH`, `HOME`, the XDG dirs) so config cannot smuggle the scrubbed environment back in. Credentials still ride `modelEnv`.
+
+<details><summary>The localflame controller, end to end</summary>
+
+```yaml
+- id: plaza
+  kind: discord-public
+  # … discord, rooms, gate, memoryDays …
+  mcp:
+    only: [localflame]          # tools arrive as mcp__localflame__*
+    tools: [read, grep]         # built-ins kept alongside them
+    env:
+      FIRECRAWL_API_URL: "http://localhost:3002"
+```
+
+One line of containment, the way the tiers are documented: built-ins `read, grep`, exactly one named MCP server, no skills, no rules, no context files, no subagents, plus Persephone's own shelf / card / draw / react. Those last ones always arrive over `set_host_tools` on RPC v2 (`rpc.ts`), independent of MCP, so nothing collides with `mcp__*`. One consequence of enabling built-ins: OMP expands `@file` mentions in the prompt again (`rpc.ts`), which lands on top of the profile's own `@` mention handling — a loud guild is a reason to keep `mcp.tools` minimal.
+</details>
+
+### The rate window
+
+`timeout` is the per-turn deadline and `cooldown` the mute that follows one, with the 🐢 gesture and its text fallback; both are time-based. `limit: { minutes, maxPerWindow }` caps volume per sender over a sliding window (`config.ts`, `state.ts` `turns`, enforced in `gateway.ts` immediately after the admission gate, so gate-declined noise never spends it). The first question past the cap discards that sender's queued messages, attempts one reaction, and mutes until its oldest counted question ages out — one turtle per window rather than per message, surviving restarts, and a turn that fails *after* admission still costs budget, so a looping error cannot refill it.
+
+Counting is independent of `memoryDays`: a profile with `memoryDays: 0` keeps no readable history and still rate limits. `limit` is accepted only on public profiles, so a personal Signal or Slack bridge with real sessions and admin commands cannot be throttled by accident.
+
+### Jev integration:
+
+See [decisive-basalt](https://github.com/CommanderTurtle/decisive-basalt), [ninfer-all](https://github.com/iamwavecut/ninfer-all), or codacus's [llama.cpp](https://github.com/thecodacus/llama.cpp) (these are all forks) for self-hosted implementations of `/v1/decision` and `/v1/systemone` apis kept entirely local.
+
+Two JEV paths reach the same turn, paid for by one classification call. `gate.tones[]` is `{id, criteria, instruction}` (`config.ts` `systemOne`), sent by `gate.ts` as a second `choice` question (`tone: {type:"choice", criteria:{id: text}}`); the winning `instruction` is threaded into `run(m, tone, …)` → the persona's `{{tone}}` substitution (`launch.ts` `persona()`). So a "harmful" verdict can pick an instruction like *acknowledge briefly, decline the framing, stay warm* — same turn, no refusal. A tone is nudge-only by construction: it can never block.
+
+`gate.categories` is the verdict-shaped path, with its own `success` set and optional per-category instruction:
+
+<details><summary>Six categories, and where a nudge stops being a decline</summary>
+
+```yaml
+gate:
+  url: http://127.0.0.1:8000/v1/systemone
+  model: jev-latest
+  instructions: |
+    Admit only genuine questions and insightful exchanges.
+  minNoul: 0.55
+  categories:
+    success: [question, insightful]
+    entries:
+      - { id: question,   criteria: "a genuine question" }
+      - { id: insightful, criteria: "adds something" }
+      - { id: trolling,   criteria: "noise", instruction: "Correct once, dryly, then drop it." }
+      - { id: harmful,    criteria: "hostility", instruction: "Acknowledge briefly, stay warm." }
+      - { id: wasteful,   criteria: "no content for this channel" }
+      - { id: unusual,    criteria: "off-topic oddity" }
+```
+
+Two to thirty-two entries with unique ids, and `success` a non-empty subset of them; the schema rejects anything else. A chosen id in `success` runs the turn. Outside `success` **with** an `instruction`, the bot answers *with that instruction as `{{tone}}`* — a tone-shaped nudge, not a blocker, so hostility can get one dry correction instead of silence. Outside `success` without one, or any id the model invented, the reply is `This request was declined.`; an invented id never buys its way in. Choice questions get 15 seconds instead of the 10 the noul and tone questions get, and `minNoul` stays an independent floor: both must pass.
+
+That is the whole boundary: only `noul < minNoul`, or a rejected category without an instruction, declines a request; everything else reaches the model. Which is why a six-way taxonomy is one more `choice` question on the existing POST rather than a new verdict type, and why it composes with the rate window — declined noise never reaches the window, a nudged turn does.
+
+Unrelated, similar name: `messaging.personalities` (`config.ts`) is the personal-profile per-room personality map, nothing to do with JEV.
 
 </details>
 
-<a id="build-and-run"></a>
-## Get started
+---
 
-You need:
+## First conversation
 
-- the [latest stable release](https://github.com/carrythroughsystems/omp-session-gateway/releases/latest)
-- **Bun 1.4.5 or newer** for v0.13.0, at a path that stays put; the background service runs `bun` from it
-- stock **OMP 18.1.20 or later**
-- Tailscale on the host and on your phone: a TUN-mode client on the host, and Serve over tailnet HTTPS, **never Funnel**
-
-### 1. Enable collaboration once in OMP
+Start with Bun and an already configured `omp` **19.6.1+**. From the repository root:
 
 ```sh
-omp --version # must report at least 18.1.20
-omp config set collab.autoStart control # or view for read-only sharing
+bun install --frozen-lockfile
+bun run persephone init
 ```
 
-Start participating sessions with plain `omp` after changing this setting; already-running `omp` processes do not pick it up.
-
-### 2. Install the gateway
-
-Download the archive and [verify it](docs/RELEASE.md#verify-a-published-build). If the host still runs v0.3.0 or earlier, [uninstall that release with its own CLI first](docs/UPGRADE_ROLLBACK.md#recover-across-the-v030-boundary). Then, from the download directory, install the gateway with the host's Tailscale HTTPS address and your Tailscale login:
+Set `DISCORD_BOT_TOKEN` in the process environment, enable Message Content
+Intent on the Discord application and replace the placeholder in
+`~/.config/persephone/config.yaml` with your own user ID. The starter only
+answers DMs and grants no native tools.
 
 ```sh
-tar -xf omp-session-gateway-*-bun.tar
-cd omp-session-gateway-*-bun
-bun apps/gateway/src/cli.js install \
-  --origin https://host.example.ts.net \
-  --allow you@example.com
-bun apps/gateway/src/cli.js serve-guidance
+bun run persephone plan discord
+bun run persephone doctor discord
+bun run persephone serve discord
 ```
 
-On Windows, use the [PowerShell steps in Operations](docs/OPERATIONS.md#2-cli-and-daemon-installation): one line per command, no `\` continuations.
+Send a DM. Try `/help`, `/title garden`, `/new`, then `/resume garden`.
+Ctrl+C stops the listeners. The next launch resumes your conversation.
+`plan` shows permissions offline. `doctor` checks local prerequisites, not
+whether the remote service will accept the token.
 
-Run the Tailscale Serve command that `serve-guidance` prints, grant your login HTTPS access to the host in your tailnet policy ([example](examples/tailscale-policy.hujson)), then check the installation:
+## Session WebUI
+
+**OMP Sessions** works on desktop and mobile. `persephone serve PROFILE ...` runs
+the connectors without a web listener. The directory lists live sessions that
+OMP publishes across your worktrees. Select **View** to follow a session or
+**Control** to work in it when the host allows it. Both open OMP's encrypted
+collaboration client.
+
+![Animated desktop capture of the Persephone session WebUI](docs/media/persephone-desktop.gif)
+
+To revisit a saved conversation, resume it in OMP and share it with `/collab`.
+The same goes for a fork. The gateway doesn't scan your session files.
+
+Use the magnifier or **Ctrl/⌘ K** to find live sessions by title, folder, host
+or model. Search opens in View. In a long conversation, jump between loaded
+prompts or back to the latest reply. Code fences have a copy button and
+language highlighting. Equations use OMP's KaTeX renderer.
+
+Mermaid flowcharts, state, sequence, class, ER and XY diagrams render locally.
+Switch to **Source**, **Expand** to pan and zoom, or save the full diagram as
+**PNG**. Unsupported or incomplete diagrams stay readable as source.
+
+<p>
+  <img src="docs/media/persephone-mobile1.png" width="300"
+    alt="Phone view of the Persephone Sessions directory in the All clear state: a Live pill and three idle local sessions, each with its own View control">
+  <img src="docs/media/persephone-mobile2.png" width="300"
+    alt="Phone view of a session opened in Control: a rendered Mermaid flowchart with Copy, Source, Expand and PNG actions, a highlighted TypeScript fence with a copy button, and a rendered equation above the composer">
+</p>
+
+For a preview on this computer only, run from the checkout:
 
 ```sh
-bun apps/gateway/src/cli.js doctor
+bun run build
+bun run persephone web --dev-localhost
 ```
 
-`doctor` exits non-zero when a check fails; [Troubleshooting by symptom](docs/OPERATIONS.md#troubleshooting-by-symptom) covers the common causes. To run from a source checkout instead of the release archive, see [Build from source](CONTRIBUTING.md#build-from-source).
+Open `http://127.0.0.1:4317` on the same computer.
 
-### 3. Open OMP Sessions on your phone
+For a phone, stop the preview. Never forward the development listener. Build from the checkout
+(`bun install --frozen-lockfile` then `bun run build`), then follow the
+[Tailscale Serve setup](docs/OPERATIONS.md#2-cli-and-daemon-installation).
+`bun run persephone web serve-guidance` prints the routing command.
+Use `bun run persephone web` for foreground operation instead of running the
+installed service. Open the private HTTPS site on your phone and add it to
+your home screen.
 
-Open the HTTPS address on a phone signed in to Tailscale with the login you allowed, and add **OMP Sessions** to your Home Screen. The first launch walks through three short trays: **Connected**, **Background alerts**, and **View or Control**.
+## Choose the audience
 
-Setup is one-time: each new `omp` session appears within 10 seconds. [Using OMP Sessions](docs/USAGE.md) covers the app; [Installation and operations](docs/OPERATIONS.md) covers updates and service management.
+![Persephone and the harness](https://huggingface.co/sHEL1562/shelling/resolve/main/src/persephone-harness.jpg)
 
-## Using it
+| Profile | Setup | What it can do |
+| --- | --- | --- |
+| Personal | [Discord](apps/persephone/docs/discord-flags.md) · [Slack, Signal, BlueBubbles](apps/persephone/docs/private-flags.md) · [Teams](apps/persephone/docs/teams-flags.md) | Persistent conversations, pairing, channel instructions and optional host tools. |
+| Public Discord | [Bot](apps/persephone/README.md#discord-public) · [Desktop](apps/persephone/DESKTOP.md) | Separate token, restricted rooms, System One routing and opt-in tools, including an isolated guest. |
+| GitHub Discussions | [One readable tree per profile](apps/persephone/DISCUSSIONS.md) | Answer mentions without a coding agent's repository permissions. |
+| RoboOMP | [Provision an instance](apps/persephone/ROBO.md) | Issue triage, worktrees, changes and pull requests through the upstream service. |
 
-- **[The directory](docs/USAGE.md#the-directory) and [Needs you](docs/USAGE.md#needs-you)** — Live sessions are listed under **All clear**. When any session waits for input, the app switches to **Needs you** and puts the oldest request first.
-- **[View and Control](docs/USAGE.md#view-and-control)** — Tap a live session to read along in **View**; tap **Open request** to answer in **Control**. You can attach photos, and a reply shows `Sending…` until OMP confirms it.
-- **[Hold and hide](docs/USAGE.md#hold-and-hide)** — **Hold for desk** sets a request aside on this device and moves to the next one. **Hide** takes a session that is not waiting off this device's list.
-- **[Background alerts](docs/USAGE.md#background-alerts)** — Opt in per device and choose **Private**, **Session**, or **Preview** detail. An input-request alert opens **Control**; an alert that a turn finished opens **View**.
-- **[Multiple hosts](docs/USAGE.md#multiple-hosts)** — One installed app lists and opens sessions on up to eight hosts once an administrator [connects them](docs/OPERATIONS.md#7-multiple-hosts).
-- **[Alerts from other hosts](docs/USAGE.md#alerts-from-other-hosts)** — The home gateway, the one that serves the installed app, sends alerts for each remote host you switch on, after [administrator setup](docs/OPERATIONS.md#8-alerts-from-other-hosts).
-- **[Dictation](docs/USAGE.md#dictation-and-speech-input)** — Dictate with your keyboard's microphone key, or with an optional in-page recognizer that an administrator enables. **Use text** fills the composer and never sends.
-- **[New sessions](docs/USAGE.md#start-a-new-session)** — Where an administrator has [enabled it](docs/OPERATIONS.md#9-tern-session-creation), start a new `omp` session in Tern from approved project, working-copy, and profile choices. An optional **First task** draft is placed in the composer and never sent for you.
-- **Light and dark** — The app follows your device's appearance. Color marks state only: green for live, amber for waiting on you, red for access denied.
+You can serve several names together, for example
+`bun run persephone serve discord slack lounge`. Start only the profiles you intend
+to expose. **Native tools run with your account's authority.** A working directory
+is not a sandbox.
 
-<div align="center">
-<img
-  src="docs/media/04-notification-settings.png"
-  alt="OMP Sessions Alert detail tray with per-device Private, Session, and Preview notification levels, Session selected as the default, and a note that the gateway builds each payload at the chosen level"
-  width="300"
-><br>
-<sub>Per-device notification detail in the <strong>Alert detail</strong> tray, opened from the <strong>Background alerts</strong> tray. Full guide: <a href="docs/USAGE.md">Using OMP Sessions</a>.</sub>
-</div>
+[Messaging YAML and migration](apps/persephone/docs/messaging.md) ·
+[Five-platform example](apps/persephone/examples/messaging.yaml) ·
+[Permissions and operations](apps/persephone/README.md)
 
-## Private by design
+![Persephone statue](https://huggingface.co/sHEL1562/shelling/resolve/main/src/persephone-statue.jpg)
 
-- **Loopback-only daemon** — `omp-gatewayd` binds to `127.0.0.1` and optionally `::1`, never to a network interface.
-- **Tailscale Serve and an exact login allowlist** — Requests arrive only over tailnet HTTPS through TUN-mode Tailscale Serve, from a Tailscale login on your allowlist. Funnel is never enabled.
-- **Links fetched per tap and kept in memory** — A View or Control link is a bearer secret. It is fetched from OMP only when you tap, handed to the client once, and never stored, logged, or cached.
-- **Metadata-only directory and alerts** — Session lists, live events, and alerts carry bounded session metadata only, never collaboration links or prompts.
-- **No transcript storage, telemetry, or third-party assets** — OMP's own browser client connects through OMP's encrypted relay. The gateway stores no transcripts, sends no telemetry, and loads no external scripts.
-- **Stale sessions cannot be opened** — Every launch checks that the session is still the one you tapped. A replaced or exited session fails closed instead of opening something newer.
-- **Other hosts are reached directly** — With several hosts, your browser talks to each exact trusted origin itself; no gateway proxies another. Alerts from other hosts carry identifiers only, never titles, paths, previews, or links.
-- **Session creation is opt-in and bounded** — Starting a session uses only the project, working-copy, and profile choices an administrator approved, and an uncertain start is never retried automatically.
+## Under the hood
 
-Read the [security model](docs/SECURITY.md) or [report a vulnerability privately](SECURITY.md).
+The directory and the collaboration client it opens live in [apps/web](apps/web); the daemon that
+feeds them lives in [apps/gateway](apps/gateway). It binds loopback only, reads the discovery
+directory `omp` publishes, and fetches a View or Control link when you tap, never storing it.
 
-## Supported platforms
+- [Using OMP Sessions](docs/USAGE.md) — the directory, **Needs you**, **View** and **Control**, background alerts
+- [Installation and operations](docs/OPERATIONS.md) — host setup, Tailscale Serve, `doctor`, updates, troubleshooting
+- [Security model](docs/SECURITY.md)
+- [Architecture](docs/ARCHITECTURE.md) · [Protocol](docs/PROTOCOL.md) · [OMP integration](docs/OMP_INTEGRATION.md)
+- [Attention specification](docs/ATTENTION_SPEC.md) · [Brand and UI](docs/BRANDING.md)
+- [Decisions](docs/DECISIONS.md) · [Backlog](docs/BACKLOG.md)
+- [Dependencies](docs/dependencies.md) — credits for everything bundled, vendored and served
 
-| Surface | Qualified on real hardware (latest release) |
-|---|---|
-| Linux host | Debian 13 x86-64 |
-| macOS host | macOS 27 arm64 (Virtualization.framework guest, not bare metal) |
-| Windows host | Windows Server 2025 x86-64 (build 26100), started at interactive logon, Administrator or standard account |
-| Android | A physical Pixel (Chrome on Android), including background alerts; a cloud Samsung Galaxy |
-| iPhone & iPad | A cloud iPhone and iPad on Safari; iPhone background alerts in the Home Screen app (not the lock screen) |
-| Desktop Chrome, Edge, Firefox, Safari | CI only (Chromium, Firefox, and WebKit engines) |
-| Exact qualified OMP | `v19.4.6` ([`e8c0917119`](https://github.com/can1357/oh-my-pi/commit/e8c09171198f8efaff4aefd54c8ce892a529b742)); Bun `1.4.5` |
-
-Every row is **supported**: tested in CI on each change, bug reports accepted. **Qualified** names the exact hardware, OS, and browser versions verified for the latest release — see [Platforms and browsers](docs/COMPATIBILITY.md#platforms-and-browsers) and [Current claim](docs/COMPATIBILITY.md#current-claim).
-
-[TestingBot](https://testingbot.com) supports this project with free real-device testing through its open-source program.
-
-This project is tested with BrowserStack.
-
-### Known limits
-
-- **Tailscale TUN mode is required.** Userspace networking hides peer identities behind loopback, so the gateway refuses requests. If `doctor` reports `loopbackTrustSound: false`, switch Tailscale to TUN mode rather than bypassing the check.
-- **Tailnet only.** Expose the gateway only through Tailscale Serve over tailnet HTTPS. Never enable Tailscale Funnel; there is no supported public-Internet path.
-- **Default relay only.** Sessions connect through OMP's default end-to-end-encrypted relay. Self-hosted and proxied relays are unsupported.
-- **Starts at login on macOS and Windows.** The service starts when you sign in, not at unattended boot. After a reboot, sign in on the host before opening sessions from your phone.
-- **Single-user workstation only.** Local accounts on the same machine can reach loopback directly. Deploy on a workstation you control, not a shared host.
-- **Android radio changes can stall Chrome.** Switching between Wi-Fi and cellular can stall Chrome's network stack ([#65](https://github.com/carrythroughsystems/omp-session-gateway/issues/65)). The app retries and, after 45 seconds of visible failure, offers **Troubleshooting** with the steps to force-stop and reopen the browser.
-- **Preview detail shows what Session shows.** Stock OMP does not publish a prompt preview, so both levels send the session title and folder name. Choose **Private** to keep session names off your lock screen.
-- **Alerts from other hosts depend on the home gateway.** It sends every alert, so it has to stay awake and reachable. A remote host's alert shows only the host label and a six-character session suffix.
-- **Starting sessions in Tern has run end to end only on Apple silicon macOS.** Linux and Windows hosts are covered by unit tests only.
-
-## Documentation
-
-- [Using OMP Sessions](docs/USAGE.md) — install on your phone, triage requests, open **View** and **Control**, use multiple hosts and alerts, and start sessions
-- [Installation and operations](docs/OPERATIONS.md) — host setup, Tailscale Serve, access policy, optional multi-host and Tern configuration, updates, and `doctor`
-- [Upgrade and rollback](docs/UPGRADE_ROLLBACK.md) — update in place, roll back to a previous installed version, and restore saved settings
-- [Compatibility](docs/COMPATIBILITY.md) — supported platforms, hardware-qualified combinations, and status definitions
-- [Security model](docs/SECURITY.md) — threat model, trust boundaries, and capability-handling invariants
-- [Documentation index](docs/README.md) — architecture, wire contracts, package guides, qualification runbooks, and release records
-
-<a id="how-it-compares"></a>
-
-## Alternatives
-
-Primary READMEs and package metadata checked 2026-10-29; see the dated sources in the full comparison below.
-
-- **Keep work in running `omp` terminals** — **OMP Session Gateway** lists live terminal sessions and opens OMP's encrypted View or Control client from your phone.
-- **Agent web chat or remote terminal over tunnels** — [oh-my-portal](https://github.com/gosuda/oh-my-portal) provides skills, RPC, and terminal access over Portal tunnels.
-- **Browser workspace for other coding CLIs** — [CloudCLI (`claudecodeui`)](https://github.com/siteboon/claudecodeui) targets Claude Code, Cursor CLI, and Codex; [pi-agent-dashboard](https://github.com/BlackBeltTechnology/pi-agent-dashboard) targets `pi`. See the [full comparison](https://carrythroughsystems.github.io/omp-session-gateway/compare/).
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development workflow and source builds, [docs/BACKLOG.md](docs/BACKLOG.md) for open follow-ups, and [SECURITY.md](SECURITY.md) to report a vulnerability privately.
-
-OMP Session Gateway has no telemetry, analytics, or hosted control plane. This is a community project and is not affiliated with or endorsed by the Oh My Pi maintainers.
-
-## License
-
-MIT. See [LICENSE](LICENSE).
+Persephone installs nothing into OMP. Each connector message starts `omp --mode rpc --no-ui`, negotiates RPC protocol v2 and installs its own tools (a read-only doc shelf, `computer`, `_card`, `_draw`, `_react`) into that process. Those conversations are OMP's, not listed by this gateway: the directory only shows interactive processes that share with `/collab` or `collab.autoStart`. Persephone keeps its own session files under its state directory, so resuming one in the terminal is a separate step.

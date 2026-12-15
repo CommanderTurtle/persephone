@@ -1,0 +1,53 @@
+# Enable only the connectors you want, then serve them by name.
+# Keys stay in the gateway process environment. Set cwd before enabling host access.
+omp: omp
+persephone:
+  access: chat
+  persona: "You are Persephone. {{tone}}"
+  timeout: 180
+  cooldown: 60
+  concurrency: 2
+group_sessions_per_user: true
+thread_sessions_per_user: false
+unauthorized_dm_behavior: pair
+reset_triggers: [/new, /reset]
+personalities:
+  brief: "Lead with the conclusion. Keep it to a paragraph."
+
+platforms:
+  discord:
+    enabled: true
+    allowed_users: ["123456789012345678"]
+    rooms: [] # DMs only; remove to allow mentions anywhere the bot can read
+    extra:
+      require_mention: true
+      auto_thread: true
+      allow_mentions: {users: false, replied_user: false}
+  slack:
+    enabled: false
+    allowed_users: ["U01234"]
+    reply_to_mode: first
+    extra:
+      reply_in_thread: true
+      rich_blocks: true
+  teams:
+    enabled: false
+    allowed_users: ["12345678-abcd-1234-abcd-123456789012"]
+    client_id: "11111111-abcd-1234-abcd-123456789012"
+    tenant_id: "22222222-abcd-1234-abcd-123456789012"
+    require_mention: true
+    port: 3978
+  signal:
+    enabled: false
+    account: "+15555550111"
+    http_url: http://127.0.0.1:8080
+    allowed_users: ["+15555550112"]
+  bluebubbles:
+    enabled: false
+    server_url: http://127.0.0.1:1234
+    allowed_users: ["person@example.org"]
+    require_mention: true
+    mention_patterns: ['\bpersephone\b']
+
+# Add public bots, GitHub Discussions and RoboOMP profiles here.
+profiles: []

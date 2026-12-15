@@ -45,9 +45,22 @@ await rm(outputRoot, { recursive: true, force: true });
 await mkdir(assetRoot, { recursive: true });
 await mkdir(temporaryRoot, { recursive: true });
 
+async function transcriptWorker(name: string): Promise<string> {
+  const outputs = await buildEntrypoint(join(clientSource, "src", name + ".ts"), join(temporaryRoot, name));
+  const script = outputs.find(path => extname(path) === ".js");
+  if (!script) throw new Error("missing transcript worker: " + name);
+  return moveHashedAsset(script, name);
+}
+
+const highlightWorker = await transcriptWorker("highlight-worker");
+const diagramWorker = await transcriptWorker("diagram-worker");
 const collabBuild = await buildEntrypoint(
-  join(clientSource, "upstream", "src", "embed.ts"),
+  join(clientSource, "src", "embed.tsx"),
   join(temporaryRoot, "collab"),
+  {
+    __HIGHLIGHT_WORKER__: JSON.stringify(highlightWorker),
+    __DIAGRAM_WORKER__: JSON.stringify(diagramWorker),
+  },
 );
 let clientModule: string | undefined;
 let clientStylesheet: string | undefined;
@@ -77,7 +90,7 @@ const webBuild = await buildEntrypoint(join(webSource, "app.ts"), join(temporary
 const webScriptSource = webBuild.find(path => extname(path) === ".js");
 if (webScriptSource === undefined) throw new Error("web build did not emit JavaScript");
 const webScript = await moveHashedAsset(webScriptSource, "app");
-const lazyAssets: string[] = [];
+const lazyAssets: string[] = [highlightWorker, diagramWorker];
 const fontFaces: string[] = [];
 for (const chunk of nerdSymbols.chunks) {
   const content = await readFile(join(webSource, "fonts", "nerd-symbols", chunk.file));
@@ -94,15 +107,26 @@ for (const chunk of nerdSymbols.chunks) {
   unicode-range: ${chunk.unicodeRange};
 }`);
 }
-// Text faces. Upright Geist and Geist Mono draw the first paint, so they are preloaded and
-// precached with the shell; the italic is cached on first use, like the symbol chunks.
+// Preload the two console weights. Fallback faces are cached only if used.
 const shellFonts: string[] = [];
 const textFaces: string[] = [];
+for (const [name, weight] of [["Regular", 400], ["SemiBold", 600]] as const) {
+  const content = await readFile(join(webSource, "fonts", "fira-code", `FiraCode-${name}.woff2`));
+  const url = `/assets/fira-code-${weight}.${digest(content)}.woff2`;
+  await writeFile(join(assetRoot, basename(url)), content);
+  shellFonts.push(url);
+  textFaces.push(`@font-face {
+  font-family: "Fira Code";
+  font-weight: ${weight};
+  font-display: swap;
+  src: url("${url}") format("woff2");
+}`);
+}
 for (const face of geist.faces) {
   const content = await readFile(join(webSource, "fonts", "geist", face.file));
   const url = `/assets/${basename(face.file, ".woff2")}.${digest(content)}.woff2`;
   await writeFile(join(outputRoot, url.slice(1)), content);
-  (face.style === "normal" ? shellFonts : lazyAssets).push(url);
+  lazyAssets.push(url);
   textFaces.push(`@font-face {
   font-family: "${face.family}";
   font-style: ${face.style};
@@ -112,8 +136,21 @@ for (const face of geist.faces) {
   unicode-range: ${geist.unicodeRange};
 }`);
 }
-const stylesheetSource = `${await readFile(join(webSource, "styles.css"), "utf8")}
-/* Generated: Geist and Geist Mono latin subsets (see apps/web/src/fonts/geist/manifest.json) */
+// A single dashed path preserves the Braille dots even on devices without a Braille font.
+const portrait = (await readFile(join(webSource, "persephone.txt"), "utf8")).trimEnd().split(/\r?\n/);
+const dots = portrait.flatMap((line, y) => [0, 1, 2, 6].map((left, row) => {
+  const bits = Array.from(line, c => [left, left === 6 ? 7 : left + 3]
+    .map(bit => c === " " ? 0 : (c.charCodeAt(0) >> bit) & 1).join("")).join("");
+  return [...bits.matchAll(/1+/g)].map(m => `M${m.index} ${4 * y + row + 0.5}h${m[0].length}`).join("");
+})).join("");
+const width = Math.max(...portrait.map(line => line.length)) * 2;
+const mask = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${portrait.length * 4}"><path fill="none" stroke="white" stroke-width=".7" stroke-dasharray=".68 .32" d="${dots}"/></svg>`;
+const stylesheetSource = `/* Decorative only: no selectable text and no per-frame JS. */
+:root { --silhouette: url("data:image/svg+xml,${encodeURIComponent(mask)}"); }
+${await readFile(join(webSource, "styles.css"), "utf8")}
+${await readFile(join(webSource, "persephone.css"), "utf8")}
+
+/* Fira Code and the Geist fallback faces */
 ${textFaces.join("\n\n")}
 
 /* Generated: Nerd Font symbol subset (see apps/web/src/fonts/nerd-symbols/manifest.json) */
@@ -145,6 +182,8 @@ await writeFile(join(outputRoot, "index.html"), indexHtml);
 await copyFile(join(webSource, "manifest.webmanifest"), join(outputRoot, "manifest.webmanifest"));
 await copyFile(join(webSource, "icon.svg"), join(outputRoot, "icon.svg"));
 for (const asset of [
+  "persephone-icon.png",
+  "magma.svg",
   "icon-192.png",
   "icon-512.png",
   "icon-maskable-512.png",

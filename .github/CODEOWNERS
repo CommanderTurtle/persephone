@@ -1,7 +1,6 @@
 # Security-sensitive paths require review from the repository owner.
 * @alphastorm
 /docs/SECURITY.md @alphastorm
-/SECURITY.md @alphastorm
 /apps/gateway/ @alphastorm
 /packages/protocol/ @alphastorm
 /apps/gateway/src/omp-registry.ts @alphastorm

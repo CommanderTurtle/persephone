@@ -23,5 +23,6 @@
 ## Documentation
 
 - [ ] User/operations docs updated.
-- [ ] Compatibility lock/matrix updated when OMP integration changed.
-- [ ] `changelog.d/` fragment added when user-visible.
+- [ ] `docs/OMP_INTEGRATION.md` updated when OMP integration or the supported OMP version changed.
+- [ ] The page that owns a changed user-visible behavior was updated (`README.md`, `docs/`, or the
+  app's own doc).

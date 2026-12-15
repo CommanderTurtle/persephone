@@ -1,18 +1,11 @@
 # Backlog
 
-
-<!-- release-generate:release-task:start -->
-- Qualify and publish v0.14.1 with stock OMP v19.4.9; published v0.14.0 stays current stable.
-- Requalify attention and lifecycle scenarios on the exact signed candidate; historical evidence does not transfer.
-<!-- release-generate:release-task:end -->
-GitHub issues are the active work queue. [Compatibility](COMPATIBILITY.md) and
-[Release status](RELEASE_STATUS.md) record current support and qualification;
-[the changelog](../CHANGELOG.md) records shipped work. This file keeps only open product direction.
+GitHub issues are the active work queue. This file keeps only open product direction.
 
 ## Current
 
 - Track upstream discovery/query compatibility with the daily executable
-  [upstream OMP canary](../.github/workflows/upstream-canary.yml), starting at stock `v18.1.20`.
+  upstream OMP canary, starting at stock `v18.1.20`.
   The gateway ignores fields OMP adds under registry v1 (ADR-028); a version bump or a
   changed type for a field it reads still needs a gateway change.
 

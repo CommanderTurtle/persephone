@@ -1,0 +1,41 @@
+/** Transport IDs are opaque. Never give the model a reply destination or a token. */
+export interface Message {
+  id: string;
+  room: string;
+  sender: string;
+  /** Transport-authenticated aliases only; never parsed from the message text. */
+  senderAlt?: string;
+  roleGranted?: boolean;
+  chunkIndex?: number;
+  /** Ephemeral interaction reply handle, retained only for this turn. */
+  respond?(text: string, signal: AbortSignal): Promise<void>;
+  text: string;
+  direct: boolean;
+  addressed: boolean;
+  thread?: string;
+  guild?: string;
+  author?: string;
+  /** Minimal, non-secret reply metadata (for example Teams service URL). */
+  route?: Record<string, string>;
+}
+export type Receive = (message: Message) => Promise<void | boolean>;
+export interface Transport {
+  listen(receive: Receive, signal: AbortSignal): Promise<void>;
+  prepare?(message: Message, signal: AbortSignal): Promise<Message>;
+  finish?(message: Message, ok: boolean, signal: AbortSignal): Promise<void>;
+  sendHome?(
+    destination: { id: string; threadId?: string | undefined },
+    text: string,
+    signal: AbortSignal,
+  ): Promise<void>;
+  send(message: Message, text: string, signal: AbortSignal): Promise<void>;
+  react?(message: Message, emoji: string, signal: AbortSignal): Promise<void>;
+  publish?(message: Message, media: Media, signal: AbortSignal): Promise<void>;
+}
+export interface Media {
+  cards: object[][];
+  images: Map<string, { png: Uint8Array; description: string }>;
+}
+export type Options = Record<string, unknown>;
+export type Secret = (envName: string) => string;
+export type Factory = (options: Options, secret: Secret) => Transport;

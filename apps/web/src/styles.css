@@ -5,7 +5,7 @@
    needs you) sits over plain rows; secondary surfaces are floating trays. The theme follows the
    system.
 
-   Text is Geist and identifiers are Geist Mono, both self-hosted (generated `@font-face` rules at
+   Text and identifiers use Fira Code with Geist fallbacks, both self-hosted (generated `@font-face` rules at
    the end of the built stylesheet), plus the Private Use Area Nerd Font subset for OMP's terminal
    title icons. No external requests.
 
@@ -109,8 +109,6 @@ body:not(.collab-shell-active),
   color: var(--ink);
   background: var(--ground);
   font-family: var(--font-sans);
-  /* Geist's rounded dots (`ss08`): the same circle the mark and every state badge are drawn with. */
-  font-feature-settings: "ss08";
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -163,21 +161,10 @@ button {
   stroke-linejoin: round;
 }
 
-/* The mark: a gateway, and the live session inside it. The frame is ink; the dot is the one
-   place the live color appears with nothing to report. */
 .mark {
   display: block;
   flex: none;
   color: var(--ink);
-}
-
-.mark-dot {
-  fill: var(--state-live);
-}
-
-/* The mark reports too: when this device cannot reach the gateway, nothing is live inside it. */
-main:has(> .status:is([data-kind="offline"], [data-kind="tailnet"], [data-kind="desktop"], [data-kind="gateway"], [data-kind="unauthorized"])) .brand-row .mark-dot {
-  fill: var(--ink-4);
 }
 
 .skip-link {
@@ -241,10 +228,6 @@ main {
   gap: 0.5rem;
   min-height: 2.75rem;
   margin-bottom: 1.5rem;
-}
-
-.brand-row .mark {
-  margin-right: auto;
 }
 
 .new-session,
@@ -1079,11 +1062,6 @@ main {
 
 .empty-mark {
   margin-bottom: 1.5rem;
-}
-
-/* Nothing is running, so nothing is in the gateway. */
-.empty-mark .mark-dot {
-  fill: var(--ink-4);
 }
 
 .empty-kicker {
@@ -2301,13 +2279,8 @@ html:active-view-transition-type(list) .directory-heading {
   from { stroke-dashoffset: 1; }
   to { stroke-dashoffset: 0; }
 }
-@keyframes mark-draw {
-  from { stroke-dashoffset: 1; }
-  to { stroke-dashoffset: 0; }
-}
-@keyframes mark-arrive {
-  from { transform: translateY(-1.25rem) scale(0.6); opacity: 0; }
-  to { transform: none; opacity: 1; }
+@keyframes mark-appear {
+  from { opacity: 0; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .status[data-kind="loading"]::before,
@@ -2333,15 +2306,8 @@ html:active-view-transition-type(list) .directory-heading {
     stroke-dasharray: 1;
     animation: all-clear-check var(--motion-medium) var(--ease-emphasized-decelerate);
   }
-  /* First run only: the gateway is drawn, then the session arrives through it. */
-  .first-run-connected .mark path {
-    stroke-dasharray: 1;
-    animation: mark-draw var(--motion-long) var(--ease-emphasized) 120ms backwards;
-  }
-  .first-run-connected .mark-dot {
-    transform-box: fill-box;
-    transform-origin: center;
-    animation: mark-arrive var(--motion-medium) var(--ease-emphasized-decelerate) 420ms backwards;
+  .first-run-connected .mark image {
+    animation: mark-appear var(--motion-long) var(--ease-emphasized) 120ms backwards;
   }
 }
 

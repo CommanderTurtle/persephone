@@ -1128,7 +1128,10 @@ test("answer feedback dismisses by tap-out, swipe, and the eight-second timeout"
     await expect(page).toHaveURL(`${fixture.origin}/`);
     fixture.upsert(answeredSession(initial));
     await expect(page.locator(".triage-bar")).toHaveAttribute("data-kind", "clear");
-    await expect.poll(() => page.locator("#tray").evaluate(element => element.getAnimations({ subtree: true }).length)).toBe(0);
+    // Wait for every transition to settle, not the header's continuous ambient effects.
+    await expect.poll(() => page.locator("#tray").evaluate(element =>
+      element.getAnimations({ subtree: true }).filter(animation => animation.effect?.getTiming().iterations !== Infinity).length,
+    )).toBe(0);
     const inset = await page.evaluate(() => {
       const composer = document.querySelector(".sh-composer")?.getBoundingClientRect();
       const triage = document.querySelector(".triage-bar")?.getBoundingClientRect();

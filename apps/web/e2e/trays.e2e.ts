@@ -128,7 +128,7 @@ for (const viewport of [{ width: 412, height: 915 }, { width: 1280, height: 800 
       await capture("request-connecting");
       releaseLaunch();
       await expect(tray.locator("#root .sh-app")).toHaveCount(1);
-      await expect(page.locator("body")).toHaveCSS("background-color", "rgb(0, 0, 0)");
+      await expect(page.locator("body")).toHaveCSS("background-color", "rgb(11, 11, 12)");
       await expect(page.locator("body")).toHaveCSS("font-size", "16px");
       await expect(page.locator(".sh-ask-send")).toBeEnabled();
       await expect.poll(async () => tray.evaluate(element => element.getAnimations().length)).toBe(0);

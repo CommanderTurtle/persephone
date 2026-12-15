@@ -35,6 +35,7 @@ The directory heading and state pill tell you immediately whether any session ne
 - **Needs you**: when one or more sessions are waiting for input (or held), the heading switches to **Needs you** with an amber `N waiting` or `N waiting · M held` pill.
 - **No live sessions**: when no shared `omp` process is running in the current view, the empty state shows `No live sessions` (`Start an interactive OMP process.`). Once automatic collaboration sharing (`control` or read-only `view`) is enabled on the host ([OMP configuration](OPERATIONS.md#5-omp-configuration)), new interactive `omp` sessions appear within 10 seconds.
 
+Use the magnifier or **Ctrl/⌘ K** to find live sessions by title, folder, host or model; arrow keys move through matches and **Enter** opens one. A search result opens in **View**.
 Light and dark appearance follows your device setting automatically with no toggle, and color marks state only: green when live (or when an answer is accepted), amber when waiting for you, and red when access is denied.
 
 Each row under **Live sessions** shows session details only: the session title (or working-folder name, falling back to `OMP session`), the folder name when different from the title, activity (`Working`, `Idle`, or `Activity unknown`), uptime (`up <1m`, `up 12m`), and model name. `Idle` means no agent reply is running while `omp` stays open in your terminal; `Activity unknown` means that `omp` version does not report whether a reply is running.
@@ -67,6 +68,7 @@ To return to the directory from full screen, tap the top-left back button (label
 - **View** is read-only (`Read-only session — watching only`): tapping any row under **Live sessions** opens **View** so you can read the live transcript and tool output without sending input. If the host shared the session with Control enabled, tap **Control** in the top bar to switch to writable mode in place.
 - **Control** is writable: send prompts, answer waiting requests, or tap **Stop** to abort a running reply.
 
+An opened transcript carries reading tools of its own. In a long conversation, jump between loaded prompts or back to the latest reply. Code fences carry a copy button and language highlighting, and equations render through OMP's KaTeX renderer. Mermaid flowcharts, state, sequence, class, ER and XY diagrams render locally: tap **Source** for the text, **Expand** to pan and zoom, or save the full diagram as **PNG**. Unsupported or incomplete diagrams stay readable as source.
 Open **OMP Sessions**, including **View** and **Control**, in your browser or the installed app, not in a web page shown inside Tern (a Tern browser block, in a pane or as a floating picture in picture). Tern's browser automation, which Tern plugins and Tern's assistant can use, can read any web page shown inside Tern, your own included, and with it the secret collaboration link of a session you opened there ([Capability handling](SECURITY.md#6-capability-handling)).
 
 To attach images in **Control**:
@@ -122,7 +124,7 @@ Background alerts (Web Push notifications) notify you of input requests even whe
 
 Tapping `OMP session needs attention` checks that the exact request is still waiting before opening **Control**. A session going from **Working** to **Idle** does not send an alert. Tapping an old notice that announced a session going idle only brings **OMP Sessions** forward, without opening a session.
 
-Alerts expire after 5 minutes if your device is unreachable. The gateway checks OMP every 10 seconds by default, so it can miss a request that resolves between checks. Android Doze or browser force-stop can delay or block delivery ([Platform and alert support](COMPATIBILITY.md#current-claim)). By default, alerts and the app icon badge cover your home gateway only (`Alerts cover this host (<label>) only.`).
+Alerts expire after 5 minutes if your device is unreachable. The gateway checks OMP every 10 seconds by default, so it can miss a request that resolves between checks. Android Doze or browser force-stop can delay or block delivery (Platform and alert support). By default, alerts and the app icon badge cover your home gateway only (`Alerts cover this host (<label>) only.`).
 
 ### Alerts from other hosts
 

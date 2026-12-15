@@ -23,37 +23,37 @@
       }
     },
     "apps/web/src/icon-192.png": {
-      "source": "apps/web/src/icon.svg",
-      "sourceSha256": "902d5a593c83e95b3dc089d978ea339822a2dcc1a6cc10827c4c4157f44cf272",
-      "outputSha256": "69a61f8adbee8422ed3dd1a6c3ce5fe2e9291cf000a27228081023aace54e949",
+      "source": "apps/web/src/persephone-icon.png",
+      "sourceSha256": "94ddfbaa9eedcb18b84fe6d5f70011bddee9873727b9e582423e43c7281a6967",
+      "outputSha256": "9a3955fa26f0c7d81bc29edffa9f1fee0a6bdcb720c42ed1c70022907687643b",
       "width": 192,
       "height": 192
     },
     "apps/web/src/icon-512.png": {
-      "source": "apps/web/src/icon.svg",
-      "sourceSha256": "902d5a593c83e95b3dc089d978ea339822a2dcc1a6cc10827c4c4157f44cf272",
-      "outputSha256": "3f0a5ed828801d26ea41756ed6bf4567d2f9589eb406c0e794457ab4b4008c4a",
+      "source": "apps/web/src/persephone-icon.png",
+      "sourceSha256": "94ddfbaa9eedcb18b84fe6d5f70011bddee9873727b9e582423e43c7281a6967",
+      "outputSha256": "3956c22818d3253205ff34714268ef6073921fd444e4c92004dc406387cac9c5",
       "width": 512,
       "height": 512
     },
     "apps/web/src/icon-maskable-512.png": {
-      "source": "apps/web/src/icon-maskable.svg",
-      "sourceSha256": "d92599a7160412bb02016775f68e1e2e6246128fc473f9ca182c6ddf509c4b4a",
-      "outputSha256": "588cbe0744cb3e8640e42b0b9768ef794f42e43a9febaacf575ba112c2b528df",
+      "source": "apps/web/src/persephone-icon.png",
+      "sourceSha256": "94ddfbaa9eedcb18b84fe6d5f70011bddee9873727b9e582423e43c7281a6967",
+      "outputSha256": "a2f79355a84d4577d699382a82e9f8751f619244b16f5392d9371941038597a2",
       "width": 512,
       "height": 512
     },
     "apps/web/src/apple-touch-icon-180.png": {
-      "source": "apps/web/src/icon.svg",
-      "sourceSha256": "902d5a593c83e95b3dc089d978ea339822a2dcc1a6cc10827c4c4157f44cf272",
-      "outputSha256": "5c106a6fdde4e1456315d2d3595f8d4fbb2ce1a9c0edf9c558a8f33c9229e272",
+      "source": "apps/web/src/persephone-icon.png",
+      "sourceSha256": "94ddfbaa9eedcb18b84fe6d5f70011bddee9873727b9e582423e43c7281a6967",
+      "outputSha256": "1fcacbaedbed6a6ab2c8f412bb26823a6f31c5fca6fd8f7459daf20a61a82d10",
       "width": 180,
       "height": 180
     },
     "apps/web/src/badge-96.png": {
-      "source": "apps/web/src/badge.svg",
-      "sourceSha256": "34ddb14eed6a00bdd54d9c48370ccae74059580904f5bd99d364e488aa732c0f",
-      "outputSha256": "66a289b39249582b2627ec9243f1a9b43c66a979620e5d202e6417370d12b571",
+      "source": "apps/web/src/persephone-icon.png",
+      "sourceSha256": "94ddfbaa9eedcb18b84fe6d5f70011bddee9873727b9e582423e43c7281a6967",
+      "outputSha256": "f70c0b8d9cc56d26ea7234a73394082e969f68c7187cdede558be2a62990ba5f",
       "width": 96,
       "height": 96
     }

@@ -76,7 +76,7 @@ const SERVICE_STABILITY_PAUSE_MS = 200;
  * `assertWindowsAclPrivate`), and `runServe` reaches ten of those spawns before `startHttpServer`
  * binds the listener: one for `config.json`, five for `loadOrCreateReadinessToken` (two per created
  * directory plus the token file), and four more when `PushService.open` re-verifies the same
- * directories. On the 2-vCPU Server 2025 host in `docs/WINDOWS_QUALIFICATION.md` a single cold
+ * directories. On the qualified 2-vCPU Server 2025 host a single cold
  * spawn averaged 1854 ms, which puts cold startup at ~18.5 s — matching the ~18 s that host's
  * daemon stayed alive without ever binding, and explaining why a 15 s budget rolled back a service
  * that was progressing normally (issue #90). Hosted CI has recorded the same spawn at 685 ms,

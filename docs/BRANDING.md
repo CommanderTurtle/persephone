@@ -1,5 +1,11 @@
 # OMP Session Gateway — brand & UI spec
 
+Persephone keeps the upstream layout and session status colors described below. Its web app
+uses Fira Code and the portrait instead of Portal. The build converts the Braille dots in
+`apps/web/src/persephone.txt` to a mask. In dark mode a red highlight crosses it in two seconds
+and rests for three. Reduced motion keeps the silhouette and session indicator still.
+The upstream project site and historical media retain Portal.
+
 This specification gives contributors and designers the visual identity, voice, and interface rules for `omp-session-gateway`, an independent companion to [Oh My Pi (OMP)](https://github.com/can1357/oh-my-pi) for developers working in a terminal. It is visibly a *companion* and never copies upstream's mark; [ADR-049](DECISIONS.md) records the decision behind it.
 
 The system is called **Signal**. Its one rule: the chassis is monochrome, and **color exists only
@@ -77,7 +83,7 @@ The palette carries no upstream-orange accent; companionship with OMP is stated 
 
 - **Geist** for text and **Geist Mono** for identifiers, both self-hosted latin subsets vendored
   from the pinned upstream release by `scripts/vendor-geist.ts`
-  (`apps/web/src/fonts/geist/`, OFL-1.1, provenance in `THIRD_PARTY_NOTICES.md`). The upright
+  (`apps/web/src/fonts/geist/`, credited in `docs/dependencies.md`). The upright
   faces are precached with the application shell and preloaded; the italic is cached on first use.
   `font-display: swap`, system fallbacks behind them, `font-synthesis: none`.
 - Mono is for things a terminal would print: host labels, project names, model slugs, the build
@@ -92,9 +98,6 @@ The palette carries no upstream-orange accent; companionship with OMP is stated 
   width, which a latin subset cannot supply.
 - Runtime assets remain first-party: no remote fonts, third-party scripts, or CDNs. This is a
   privacy requirement, not an offline optimization.
-- **Public site:** the same two subsets, staged into `site/fonts/` from the PWA's copies at deploy
-  time; the site carries no font file of its own. Its only script is the inline copy-button
-  enhancement for setup commands; it makes no network, storage, or analytics calls.
 - **Exported artwork:** `assets/banner.html` and `assets/og.html` load the same vendored files, and
   `bun run media:brand` renders them and every raster icon with no network access.
 - Wordmark (artwork and site): "OMP Session Gateway", weight 640, letter-spacing −0.02em.
@@ -124,16 +127,16 @@ Apply this style when rendering public copy, without rewriting stored release ev
    `collab.autoStart` once, and configure TUN-mode Tailscale Serve with an exact
    user allowlist and Funnel disabled. Then start participating sessions with
    plain `omp`. Say "no per-session link copying", not "no setup".
-4. **Evidence and limits:** link [Compatibility](COMPATIBILITY.md) for supported and qualified
-   platforms and known limits; separate synthetic product media from hardware evidence.
+4. **Evidence and limits:** say what a capture proves and what it does not; separate product
+   screenshots from any hardware evidence.
 
-README hierarchy: promise → demo → how it works → get started → using it → private by design → supported platforms → docs.
+README hierarchy: promise → first conversation → session WebUI → audiences → under the hood → terms.
 
 ## Asset inventory
 
 Paths below are relative to the repository root. Every raster below is rendered from its committed
 source by `bun run media:brand`, which records source, input and output digests in
-`assets/artwork.json`; `scripts/site-coherence.test.ts` fails when any of them drifts.
+`assets/artwork.json`; a recorded digest that no longer matches its file is a defect.
 
 | File | Purpose |
 |---|---|
@@ -141,15 +144,16 @@ source by `bun run media:brand`, which records source, input and output digests 
 | `assets/logo-light.svg` | mark for light backgrounds |
 | `assets/banner.html` → `assets/banner.png` | banner (1280×320, rendered @2x) for placements outside the README |
 | `assets/og.html` → `assets/og.png` | GitHub social preview and site `og:image` (1280×640) |
-| `apps/web/src/icon.svg` | PWA icon source (512, rx116 black tile); app favicon |
+| `apps/web/src/icon.svg` | portrait favicon and scalable manifest icon |
+| `apps/web/src/persephone-icon.png` | gateway portrait and source of the raster icons below |
 | `apps/web/src/icon-192.png` / `apps/web/src/icon-512.png` | manifest icons, `purpose: any` |
-| `apps/web/src/icon-maskable.svg` → `apps/web/src/icon-maskable-512.png` | manifest icon, `purpose: maskable` (full-bleed, mark inside the safe zone) |
-| `apps/web/src/apple-touch-icon-180.png` | apple-touch-icon (the icon source on an opaque black square) |
-| `apps/web/src/badge.svg` → `apps/web/src/badge-96.png` | notification badge: white on transparent, as Android's status bar requires |
+| `apps/web/src/icon-maskable-512.png` | maskable icon with the portrait inside the safe circle |
+| `apps/web/src/apple-touch-icon-180.png` | opaque touch icon |
+| `apps/web/src/badge-96.png` | notification badge: white on transparent |
 | `apps/web/src/favicon.svg` | site favicon source (96, rx22 tile) |
 | `apps/web/src/fonts/geist/` | vendored Geist and Geist Mono subsets with their manifest |
-| `apps/web/src/index.html`, `apps/web/src/app.ts`, `apps/web/src/icons.ts`, `apps/web/src/styles.css`, `apps/web/src/manifest.webmanifest` | maintained PWA shell, behavior, icons, styles, and manifest; see [web app notes](../apps/web/README.md) |
-| `site/` | canonical public site (`carrythroughsystems.github.io/omp-session-gateway`); `pages.yml` stages both marks, the favicon, `og.png`, the two Geist subsets, and the three raw PWA captures (`screen-*.png` from `docs/media/0{1,2,3}-*.png`) from their canonical sources at deploy time, so `site/` never carries copies |
+| `apps/web/src/index.html`, `apps/web/src/app.ts`, `apps/web/src/icons.ts`, `apps/web/src/styles.css`, `apps/web/src/manifest.webmanifest` | maintained PWA shell, behavior, icons, styles, and manifest |
+| `docs/media/persephone-desktop.gif`, `docs/media/persephone-mobile1.png`, `docs/media/persephone-mobile2.png` | product captures used by the README; a capture is evidence of the built app only |
 
 Manifest snippet:
 
@@ -213,7 +217,7 @@ answer is the largest thing on it.
 - First run (ADR-042): three neutral trays (`Connected` with a 44px arriving mark, `Background alerts`, `View or Control`) after the first authoritative directory render, never over another tray ([First run](USAGE.md#first-run)). Each step has a distinct height, heading focus without a ring, interactive focus rings, a 48px Close/Back control, and one primary action (`Enable background alerts` in inverse ink and tonal `Next` while alerts are off); the build footer stays in `Background alerts`.
 - Settings trays: `Background alerts` contains the seven-state toggle and the build line; `Alert detail` options are cards with a drawn radio whose selected card is outlined in ink; `Hosts` coverage uses ink switches. See [Background alerts](USAGE.md#background-alerts).
 - Creation trays: neutral single-topic panels with distinct heights, heading focus, and 48px targets, with `Create and open Control` as the one amber action ([Start a new session](USAGE.md#start-a-new-session)). Progress shows `Starting in Tern`, `Waiting for OMP`, and `Opening Control` with drawn green checks, a pulsing live dot (static under reduced motion), and muted future steps; unavailable or uncertain states use tonal `Retry options` or `Check creation` instead of a disabled button.
-- Trays (ADR-041): a tray **floats** inset 8px from every edge (or safe area), 32px radius, no border, over a plain scrim, with a 48px Close/Back control and >= 24px height step between adjacent panels ([Tray controller](../apps/web/README.md#trays)). Request grips are amber; alerts, recovery, and Undo (non-modal tile, two-line copy, inverse-ink `Undo`, no heading, grip, or countdown) are neutral; `Open request` uses ~72% visual viewport height and a flat frame until full-screen promotion.
+- Trays (ADR-041): a tray **floats** inset 8px from every edge (or safe area), 32px radius, no border, over a plain scrim, with a 48px Close/Back control and >= 24px height step between adjacent panels (Tray controller). Request grips are amber; alerts, recovery, and Undo (non-modal tile, two-line copy, inverse-ink `Undo`, no heading, grip, or countdown) are neutral; `Open request` uses ~72% visual viewport height and a flat frame until full-screen promotion.
 - Status banner: a `surface-1` card with a leading ring, a title, detail, and its actions. Loading is a single muted line with a pulsing dot, never a card. Unauthorized uses a danger wash with a filled dot and hides rows.
 - Empty state: the mark with its dot filled in `ink-4`, `No live sessions`, the `collab.autoStart` hint, and an inverse-ink `New session`.
 - Focus: 2px ink ring, 2px offset; modal trays focus the current panel heading.
@@ -245,5 +249,5 @@ Notice ownership, target arbitration, and observation state transitions belong t
 ## Relationship to upstream
 
 Independent community project; not affiliated with or endorsed by the Oh My Pi
-maintainers. Respect `NOTICE.md`. "OMP" appears in the name as plain nominative
+maintainers. "OMP" appears in the name as plain nominative
 reference; do not restyle upstream's logo.

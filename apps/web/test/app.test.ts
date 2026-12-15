@@ -579,6 +579,7 @@ async function bootApp(options: {
     "#notify": notificationButton,
     "#notify-note": notificationDisclosure,
     "#directory-title": directoryTitle,
+    "#find-session": new FakeElement("button"),
     "#directory-count": directoryCount,
     "#host-picker": hostPicker,
     "#host-picker-label": new FakeElement("label"),

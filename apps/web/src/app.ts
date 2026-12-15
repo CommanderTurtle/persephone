@@ -39,6 +39,8 @@ import {
 import { sourceAvailability as describeSource, scopeCoverage as coverageForSources } from "./availability";
 import { createTray, type TrayPanel } from "./tray";
 import { createIcon } from "./icons";
+import { mountPersephone } from "./persephone";
+import { sessionFinder } from "./session-finder";
 import { SessionCreationController } from "./session-creation";
 
 type SessionMetadata = Metadata & { readonly sourceKey: SourceKey };
@@ -79,6 +81,7 @@ const notificationButton = requiredElement<HTMLButtonElement>("#notify");
 const notificationDisclosure = requiredElement<HTMLElement>("#notify-note");
 const directoryTitle = requiredElement<HTMLElement>("#directory-title");
 const directoryCount = requiredElement<HTMLElement>("#directory-count");
+const findSession = requiredElement<HTMLButtonElement>("#find-session");
 const hostPicker = requiredElement<HTMLSelectElement>("#host-picker");
 const hostPickerLabel = requiredElement<HTMLElement>("#host-picker-label");
 const fleetStatus = requiredElement<HTMLElement>("#fleet-status");
@@ -2318,6 +2321,23 @@ function renderWaitingQueue(
    with or without motion. */
 type MotionType = "forward" | "back" | "list";
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const persephone = mountPersephone(sessionList, reducedMotion);
+const refreshFinder = sessionFinder(findSession, tray, () =>
+  [...orderedWaitingSessions(), ...orderedHeldSessions(), ...orderedWorkingSessions()]
+    .filter(session => session.canView && sourceFresh(session.sourceKey))
+    .map(session => ({
+      key: localRecordKey(session, session.generation),
+      title: spokenTitle(session),
+      detail: [hostLabel(session), session.cwdLabel, session.model && modelSlug(session.model),
+        session.inputRequired ? "Waiting" : activityState(session)].filter(Boolean).join(" · "),
+      open() {
+        const current = sessions.get(sessionKey(session));
+        if (current?.canView && sameBinding(current, session) && !isDismissed(current) && !activeCollabShell) {
+          void launch(current, "view");
+        }
+      },
+    })),
+);
 const rowNames = new Map<string, string>();
 let rowNameSequence = 0;
 
@@ -2444,6 +2464,9 @@ function renderDirectory(arrived = false): void {
   sessionList.className = nextList.className;
   sessionList.setAttribute("aria-label", nextList.getAttribute("aria-label")!);
   sessionList.replaceChildren(...nextList.children);
+  findSession.hidden = directoryCount.hidden;
+  refreshFinder();
+  persephone?.update(arrived);
   if (focusRef !== undefined && focused !== null) {
     let restored = false;
     for (const control of sessionList.querySelectorAll<HTMLElement>(focused.tagName)) {
@@ -2860,6 +2883,7 @@ function returnToDirectory(historyValue?: unknown): void {
  * landed, so a resume can decide against current metadata rather than the pre-background copy.
  */
 function restoreDirectory(historyValue?: unknown, requestRef?: Pick<SessionRef, "sourceKey" | "instanceId">, refresh = true): Promise<boolean> {
+  const departed = persephone?.position();
   const focusRef = activeCollabShell?.presentation === "request-tray" ? activeCollabShell
     : requestRef ?? (pendingLaunch?.presentation === "request-tray" ? pendingLaunch.ref : undefined);
   cancelLaunch(undefined, false);
@@ -2887,6 +2911,7 @@ function restoreDirectory(historyValue?: unknown, requestRef?: Pick<SessionRef, 
   history.replaceState({ ompDirectory: historyState }, "", "/");
   window.scrollTo(0, historyState.scrollY);
   render();
+  persephone?.leave(departed);
   const focused = focusRef === undefined ? undefined : focusDirectoryRequest(focusRef);
   if (!refresh) {
     applyActivatedWorkerUpdate();
@@ -3263,6 +3288,7 @@ function enterCollabClient(
     originTile?.style.setProperty("view-transition-name", "");
     // Disposal or a successor can take ownership while a forward transition waits for its frame.
     if (activeCollabShell !== shellState) return;
+    const departed = persephone?.position();
     if (presentation === "request-tray") {
       const expand = document.createElement("button");
       expand.type = "button";
@@ -3278,10 +3304,12 @@ function enterCollabClient(
         // Reparent, never remount: the client, relay and unsent composer draft stay alive.
         shellState.presentation = "full";
         shellActions.append(connection);
+        const origin = persephone?.position();
         document.body.append(shell);
         tray.close(true, true);
         document.body.className = "collab-shell-active";
         document.body.replaceChildren(shell);
+        persephone?.enter(heading, origin);
         // The same history shape as a full launch, so system back returns to the directory.
         history.replaceState({ ompDirectory: snapshot.historyState }, "", "/");
         history.pushState({ ompCollab: true }, "", "/client/");
@@ -3291,9 +3319,10 @@ function enterCollabClient(
         id: "request", title: spokenTitle(session), tone: "attention", body: shell,
         icon: createSessionTile(session), actions: [connection, expand], layout: "expanded",
       });
+      persephone?.enter(tray.heading?.parentElement, departed);
       tray.heading?.addEventListener("click", promote);
       history.replaceState({ ompCollab: true }, "", "/");
-      document.title = `${spokenTitle(session)} · OMP Sessions`;
+      document.title = `${spokenTitle(session)} · Persephone`;
       return;
     }
     tray.close(true, tray.id === "request" || tray.id?.startsWith("creation-") === true);
@@ -3303,7 +3332,8 @@ function enterCollabClient(
     }
     document.body.className = "collab-shell-active";
     document.body.replaceChildren(shell);
-    document.title = `${spokenTitle(session)} · OMP Sessions`;
+    persephone?.enter(heading, departed);
+    document.title = `${spokenTitle(session)} · Persephone`;
   };
   // Only a launch from the directory travels: the row's tile becomes the header tile while the
   // directory slides out. Shell-to-shell launches (Control, Next) replace the shell in place.
@@ -4042,6 +4072,7 @@ window.addEventListener("online", () => {
   void refreshAndConnect();
 });
 window.addEventListener("pagehide", () => {
+  if (tray.id === "find") tray.close(true);
   if (fleetStatusTimer !== undefined) window.clearTimeout(fleetStatusTimer);
   fleetStatusTimer = undefined;
   creation.cancel("pagehide");

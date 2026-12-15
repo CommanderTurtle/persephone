@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +21,6 @@ const faces = [
   { family: "Geist Mono", style: "normal", source: "GeistMono/variable/GeistMono[wght].ttf", file: "geist-mono-latin.woff2", features: ["ss08"] },
 ] as const;
 const outputDirectory = join(root, "apps/web/src/fonts/geist");
-const licenseDirectory = join(root, "licenses/fonts/geist");
 
 const args = process.argv.slice(2);
 if (args.length !== 0 && (args.length !== 2 || args[0] !== "--source" || !args[1])) {
@@ -98,8 +97,6 @@ try {
     faces: vendored,
   };
   await writeFile(join(outputDirectory, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-  await mkdir(licenseDirectory, { recursive: true });
-  await copyFile(join(sourceDirectory, "OFL.txt"), join(licenseDirectory, "LICENSE"));
   console.table(vendored.map(({ file, bytes }) => ({ file, bytes })));
 } finally {
   if (temporaryDirectory !== undefined) await rm(temporaryDirectory, { recursive: true, force: true });

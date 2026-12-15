@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { checkChangelogFile, checkDocumentTimers, checkE2EReadiness, checkHangDeadlines, checkProviderReads, checkUnsafeFinally, checkWorkflowBunVersions } from "./check-repository.ts";
+import { checkDocumentTimers, checkE2EReadiness, checkHangDeadlines, checkProviderReads, checkUnsafeFinally, checkWorkflowBunVersions } from "./check-repository.ts";
 import { readFile } from "node:fs/promises";
 import packageManifest from "../package.json";
 import { HANG_DEADLINE_MS } from "../apps/gateway/test/test-support.ts";
@@ -7,13 +7,6 @@ import { HANG_DEADLINE_MS } from "../apps/gateway/test/test-support.ts";
 test("local planning prompt exports stay ignored", async () => {
   const gitignore = await readFile(new URL("../.gitignore", import.meta.url), "utf8");
   expect(gitignore.split("\n")).toContain("prompt-exports/");
-});
-
-test("signed releases verify the exact pinned Bun runtime before building", async () => {
-  const source = await readFile(new URL("../.github/workflows/signed-release.yml", import.meta.url), "utf8");
-  const pinned = packageManifest.packageManager.replace(/^bun@/u, "");
-  expect(source).toContain(`run: test "$(bun --version)" = ${pinned}`);
-  expect(checkWorkflowBunVersions("signed-release.yml", source, packageManifest.packageManager)).toEqual([]);
 });
 
 test("hang deadlines reject the pre-fix CLI exit race and admit the migrated source", async () => {
@@ -54,46 +47,6 @@ test("hang deadline allowances must be local, explicit, and include a behavioral
     `// ${race}`, JSON.stringify(race) + ";", "const pattern = /Bun.sleep(50)/;",
     `await Promise.race([child.exited, Bun.sleep(${HANG_DEADLINE_MS})]);`,
   ].join("\n"))).toEqual([]);
-});
-
-test("changelog fragments accept every section, a 100-character line and two-space wrapping", () => {
-  for (const section of ["added", "changed", "deprecated", "removed", "fixed", "security"]) {
-    expect(checkChangelogFile(`changelog.d/${section}-sample-01.md`, `- ${"a".repeat(98)}\n  Continue here.\n`)).toEqual([]);
-  }
-  expect(checkChangelogFile("changelog.d/README.md", "# Fragment instructions\n")).toEqual([]);
-  expect(checkChangelogFile("docs/other.md", "Not a fragment.\n")).toEqual([]);
-});
-
-test.each(["other-entry.md", "fixed-.md", "fixed-UPPER.md", "fixed-under_score.md",
-  "fixed-two--hyphens.md", "fixed-entry.txt", "nested/fixed-entry.md"])("rejects invalid fragment name %s", name => {
-  expect(checkChangelogFile(`changelog.d/${name}`, "- Valid bullet.\n"))
-    .toContain(`changelog.d/${name}: invalid changelog fragment name`);
-});
-
-test.each(["", "- \n", "Not a bullet.\n", "- First.\n- Second.\n", "- First.\n\n",
-  "- First.\n Unindented.\n", "- First.\n   Overindented.\n", "- First.\n\tTabbed.\n",
-  "- First.\n  - Nested.\n", "- First.\n  1. Nested.\n"])("rejects invalid single-bullet layout %j", source => {
-  expect(checkChangelogFile("changelog.d/fixed-layout.md", source))
-    .toContain("changelog.d/fixed-layout.md: fragment must contain one '- ' bullet with two-space continuation lines");
-});
-
-test.each(["- Missing newline.", "- CRLF.\r\n"])("rejects missing LF discipline %j", source => {
-  expect(checkChangelogFile("changelog.d/fixed-newline.md", source))
-    .toContain("changelog.d/fixed-newline.md: fragment must end with an LF newline");
-});
-
-test.each([`- ${"a".repeat(99)}\n`, `- Good.\n  ${"b".repeat(99)}\n`])("rejects overlong fragment lines %j", source => {
-  expect(checkChangelogFile("changelog.d/fixed-wrap.md", source).some(error => error.includes("exceeds 100 characters"))).toBe(true);
-});
-
-test("Unreleased must stay empty while released entries remain untouched", () => {
-  const released = "## [v0.7.3] — 2026-10-02\n\n### Fixed\n\n- Historical entry.\n";
-  expect(checkChangelogFile("CHANGELOG.md", `# Changelog\n\n## [Unreleased]\n\n${released}`)).toEqual([]);
-  for (const pending of ["- Direct edit.\n", "### Added\n\n- Direct edit.\n", "### Fixed\n"]) {
-    expect(checkChangelogFile("CHANGELOG.md", `# Changelog\n\n## [Unreleased]\n\n${pending}\n${released}`))
-      .toEqual(["CHANGELOG.md: [Unreleased] must be empty; add changelog.d/ fragments instead"]);
-  }
-  expect(checkChangelogFile("CHANGELOG.md", "# Changelog\n")).toEqual(["CHANGELOG.md: missing [Unreleased] header"]);
 });
 
 const pinnedBun = packageManifest.packageManager.replace(/^bun@/u, "");
@@ -153,25 +106,6 @@ test("cloud transport may retry only GET, and record DELETE is never replayed", 
   expect(checkProviderReads("scripts/device-cloud-webdriver.ts", cancellable)).toEqual([]);
   expect(checkProviderReads("scripts/device-cloud-webdriver.ts", cancellable.replace('method === "GET"', 'method !== "DELETE"'))).toHaveLength(1);
   expect(checkProviderReads("scripts/device-cloud-webdriver.ts", cancellable.replace(": await send()", ": await readProvider(send)"))).toHaveLength(1);
-});
-
-test("fleet Push review admits only the exact owned gateway targets", async () => {
-  const file = "scripts/android-push-runtime.ts";
-  const targets = [
-    '`${role === "remote" ? remote.origin : identity.origin}/api/v1/sessions`',
-    '`${identity.origin}/api/v1/health`',
-    '"/api/v1/push/fleet/status"',
-    '${JSON.stringify(remote.origin)} + "/api/v1/notification-grants/" + row.grantId + "/revoke"',
-    '${JSON.stringify(remote.origin)} + "/api/v1/sessions/" + ${JSON.stringify(remoteSession.instanceId)} + "/launch"',
-  ];
-  for (const target of targets) {
-    const source = `await fetch(${target}, { method: "POST" });`;
-    expect(checkProviderReads(file, source)).toEqual([]);
-    expect(checkProviderReads("scripts/unreviewed-runtime.ts", source)).toHaveLength(1);
-    expect(checkProviderReads(file, source.replace("/api/v1", "/api/unreviewed"))).toHaveLength(1);
-  }
-  expect(checkProviderReads(file, 'await fetch("https://synthetic-provider.invalid", {});')).toHaveLength(1);
-  expect(checkProviderReads(file, await readFile(new URL("../" + file, import.meta.url), "utf8"))).toEqual([]);
 });
 
 test.each(["plain", "signal"] as const)("Windows guarded %s dispatcher retains exact GET-only retry admission", shape => {

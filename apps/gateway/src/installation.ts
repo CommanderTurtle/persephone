@@ -296,26 +296,10 @@ export async function stageRuntimePayload(
     await cp(join(sourceRoot, "apps", "web", "dist"), join(staging, "apps", "web", "dist"), {
       recursive: true,
     });
-    await cp(join(sourceRoot, "licenses"), join(staging, "licenses"), { recursive: true });
-    await mkdir(join(staging, "licenses", "collab-web"), { recursive: true, mode: 0o700 });
-    await copyOptionalFile(sourceRoot, staging, "licenses/collab-web/LICENSE");
-    try {
-      await lstat(join(staging, "licenses", "collab-web", "LICENSE"));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      await copyRequiredFile(sourceRoot, staging, "packages/collab-client/upstream/LICENSE");
-      await rename(
-        join(staging, "packages", "collab-client", "upstream", "LICENSE"),
-        join(staging, "licenses", "collab-web", "LICENSE"),
-      );
-      await rm(join(staging, "packages"), { recursive: true, force: true });
-    }
-    for (const path of ["LICENSE", "NOTICE.md", "THIRD_PARTY_NOTICES.md", "UPSTREAM.lock.json", "bun.lock"]) {
+    for (const path of ["LICENSE", "docs/dependencies.md", "bun.lock"]) {
       await copyRequiredFile(sourceRoot, staging, path);
     }
-    for (const path of ["package.json", "release-info.json", "SBOM.spdx.json"]) {
-      await copyOptionalFile(sourceRoot, staging, path);
-    }
+    await copyOptionalFile(sourceRoot, staging, "package.json");
 
     const digest = await payloadDigest(staging);
     const versionDirectory = `${GATEWAY_VERSION}-${digest.slice(0, 12)}`;

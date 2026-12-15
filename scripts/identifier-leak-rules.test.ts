@@ -43,7 +43,7 @@ describe("identifier leak detection", () => {
     // a system directory rather than an account name.
     expect(findIdentifierLeaks("Chrome/151.0.0.0 Mobile Safari")).toEqual([]);
     expect(findIdentifierLeaks("$HOME/Library/LaunchAgents")).toEqual([]);
-    expect(findIdentifierLeaks("%2FUPSTREAM.lock.json")).toEqual([]);
+    expect(findIdentifierLeaks("%2Fdocs%2Fdependencies.md")).toEqual([]);
     expect(findIdentifierLeaks("sha256 ABCDEF0123456789")).toEqual([]);
   });
 
