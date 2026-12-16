@@ -446,8 +446,8 @@ export function discord(
       for (const components of media.cards) await post(m, { flags: 32768, components }, signal);
       if (!media.images.size) return;
       const data = new FormData();
-      const attachments = Array.from(media.images, ([filename, { png, description }], id) => {
-        data.append("files[" + id + "]", new Blob([new Uint8Array(png)], { type: "image/png" }), filename);
+      const attachments = Array.from(media.images, ([filename, { bytes, type, description }], id) => {
+        data.append("files[" + id + "]", new Blob([new Uint8Array(bytes)], { type }), filename);
         return { id, filename, description };
       });
       await post(m, { attachments }, signal, data);

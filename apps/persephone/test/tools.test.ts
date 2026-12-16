@@ -87,7 +87,7 @@ test("cards require HTTPS links; drawing renders real PNG and replaces a name", 
   for (let i = 0; i < 2; i++)
     expect((await render.invoke(sample, signal))[0]).toMatchObject({ type: "image" });
   expect(media.images.size).toBe(1);
-  expect(Array.from(media.images.get("diagram.png")!.png.slice(0, 4))).toEqual([137, 80, 78, 71]);
+  expect(Array.from(media.images.get("diagram.png")!.bytes.slice(0, 4))).toEqual([137, 80, 78, 71]);
   await expect(
     render.invoke({ ...sample, svg: '<svg viewBox="0 0 8 8"><image href="file:///bad"/></svg>' }, signal),
   ).rejects.toThrow();

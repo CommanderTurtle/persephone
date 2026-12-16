@@ -165,9 +165,17 @@ its week.
 | `_recall` | Only with `memoryDays`. Literal case-insensitive query and author substring (with or without @). Search retained messages newest first, 10 results by default, up to 30. Use `discord`, the room path, or a dated file listed by `_read`. |
 | `_react` | Default on, turn off with `reactions: false`. Three Unicode reactions on the triggering question (1). Timeout notification is independent. |
 | `_card` | `cards: true`. Up to two Discord Components V2 cards with text, separators, HTTPS galleries and link buttons. Links and media may contact third parties. |
-| `_draw` | `drawings: true`. Basic self-contained SVG geometry/text with viewBox, no references or CSS. Render a preview PNG in a short-lived process. Same filename replaces a draft. Post up to three on completion. |
+| `_draw` | `drawings: true`. Self-contained SVG geometry/text with viewBox, no references or CSS. PNG by default; `animated: true` sends a looping AVIF. The model sees a PNG preview. Redrawing the same name replaces a draft. Up to three drawings per turn. |
 | `computer` | Optional [disposable guest](DESKTOP.md): 12 actions, including Bash, GUI control and screenshot sharing. Never the connector host. |
 | `mcp` | Optional controller **in place of** the desktop: web-use without a VM. `mcp.only` lists MCP servers already registered in OMP's own settings and passes `--only-mcp`, so every other discovered server stays unloaded; their tools arrive as `mcp__<server>_<tool>`, one underscore. That branch replaces `--no-tools`, so it pins the rest itself: `--tools` carries exactly the built-ins in `mcp.tools` and `--no-lsp --no-extensions` go with it, so an unset `mcp.tools` means no built-in at all and nothing from your OMP settings. MCP arrives per server, so an `mcp__` name in `mcp.tools` is refused. `mcp.env` passes non-secret configuration to those children (a local service URL, say); credentials stay in `modelEnv`. |
+
+For animation, put libavif's `avifenc` on the gateway's PATH (Arch: `libavif`).
+Static PNG needs no encoder. Embed `<animate attributeName="cx" values="12;84;12"
+dur="2s"/>` inside a circle, for example. Use numeric geometry or opacity,
+six-digit hex fill/stroke colors or `animateTransform` (rotate, translate, scale,
+skewX/Y). Tracks start together and repeat over the longest duration; use a
+common period for seamless playback. Limits: 6 seconds, 60 frames, 512 px,
+2 MB. Discord clients may display the attachment as a download.
 
 **Publish only curated, immutable trees**. A shelf is readable by anyone
 authorized to ask the bot. Use a dedicated read-only export, never your home

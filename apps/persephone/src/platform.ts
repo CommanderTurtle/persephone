@@ -53,7 +53,7 @@ export interface Archived {
 }
 export interface Media {
   cards: object[][];
-  images: Map<string, { png: Uint8Array; description: string }>;
+  images: Map<string, { bytes: Uint8Array; type: "image/png" | "image/avif"; description: string }>;
 }
 export type Options = Record<string, unknown>;
 export type Secret = (envName: string) => string;

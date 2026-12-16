@@ -153,7 +153,7 @@ export function computer(vm: Channel, media: Media) {
       if (i.share) {
         if (serial >= 6) throw new Error("Screenshot limit");
         media.images.set("computer-" + ++serial + ".png", {
-          png: bytes,
+          bytes, type: "image/png",
           description: "Guest desktop after " + i.action,
         });
       }
