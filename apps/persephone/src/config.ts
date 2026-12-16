@@ -63,6 +63,11 @@ const discord = z.strictObject({
 const model = z.string().regex(/^[a-zA-Z0-9_][a-zA-Z0-9_.:/@+-]{0,250}$/);
 const instruction = z.string().trim().min(1).max(16000);
 const messaging = z.strictObject({
+  allow_admin_from: z.array(exact).default([]),
+  group_allow_admin_from: z.array(exact).default([]),
+  user_allowed_commands: z.array(z.string().regex(/^[\w-]+$/)).default([]),
+  group_user_allowed_commands: z.array(z.string().regex(/^[\w-]+$/)).default([]),
+  group_allow_from: z.array(exact).optional(),
   allRooms: z.boolean().default(false),
   allUsers: z.boolean().default(false),
   unauthorized_dm_behavior: z.enum(["ignore", "pair", "decline"]).default("pair"),
@@ -104,13 +109,16 @@ const base = {
   concurrency: z.int().min(1).max(16).default(2),
   gate: systemOne.optional(),
 };
+const access = z.enum(["chat", "read-host", "edit-host", "native-with-subagents"]);
 const personal = z
   .strictObject({
     ...base,
     kind: z.literal("personal"),
     cwd: path,
     sessionStore: z.enum(["private", "workspace"]).default("private"),
-    access: z.enum(["chat", "read-host", "edit-host", "native-with-subagents"]).default("chat"),
+    access: access.default("chat"),
+    gateUsers: ids.optional(),
+    gatedAccess: access.optional(),
     allow: z.array(exact).refine(unique),
     messaging: messaging.optional(),
     rooms: z.array(exact).default([]),
@@ -124,6 +132,10 @@ const personal = z
     ]),
   })
   .superRefine((p, ctx) => {
+    if ((p.gateUsers || p.gatedAccess) && !p.gate)
+      ctx.addIssue({ code: "custom", message: "Configure a gate before selecting gated senders or tools" });
+    if (p.gatedAccess && access.options.indexOf(p.gatedAccess) > access.options.indexOf(p.access))
+      ctx.addIssue({ code: "custom", message: "A gate may only reduce access" });
     if (
       !p.allow.length &&
       !p.messaging &&
@@ -295,6 +307,8 @@ export function routed(p: Agent, m: Message): boolean {
 
 export function admitted(p: Agent, m: Message): boolean {
   if (!routed(p, m)) return false;
+  if (p.kind === "personal" && !m.direct && p.messaging?.group_allow_from)
+    return listed(p.messaging.group_allow_from, m);
   if (!p.allow || p.allow.includes(m.sender)) return true;
   if (p.kind !== "personal") return false;
   if (p.messaging?.allUsers) return true;
@@ -312,9 +326,21 @@ export function admitted(p: Agent, m: Message): boolean {
   }
 }
 
+export function listed(users: string[], m: Message) {
+  return users.includes(m.sender) || (!!m.senderAlt && users.includes(m.senderAlt));
+}
+
+export function needsGate(p: Personal, m: Message) {
+  if (!p.gateUsers) return true;
+  const trusted = (!m.direct && p.messaging?.group_allow_from) || p.allow;
+  return listed(p.gateUsers, m) || !listed(trusted, m);
+}
+
 export function conversation(m: Message, p?: Agent) {
   const policy = p?.kind === "personal" && p.messaging;
   const shared =
     policy && !m.direct && !(m.thread ? policy.thread_sessions_per_user : policy.group_sessions_per_user);
-  return JSON.stringify([m.guild ?? "", m.room, m.thread ?? "", shared ? null : m.sender]);
+  const scope = [m.guild ?? "", m.room, m.thread ?? "", shared ? null : m.sender];
+  if (p?.kind === "personal" && p.gateUsers && needsGate(p, m)) scope.push("gated");
+  return JSON.stringify(scope);
 }

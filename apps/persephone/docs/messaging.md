@@ -139,9 +139,11 @@ No timer resets conversations. OMP owns its history and context compression.
 | Command | Behavior |
 | --- | --- |
 | `/help`, `/status`, `/whoami` | Available controls, current session and local permission level. |
-| `/new`, `/reset` | Start fresh. Replace with `reset_triggers`. Old sessions remain resumable. |
-| `/title [name]`, `/resume [name or number]` | Name or find a session here. Lists the 20 most recently selected. |
-| `/model [provider:model]` | Limit changes to the operator's `models` list. `default` restores the channel choice. |
+| `/new [title]`, `/reset` | Start fresh. Replace with `reset_triggers`. Old sessions remain resumable. |
+| `/title [name]`, `/resume [name or number]` | Name or find a session here. Lists the 20 most recently selected; `full` or `search words` lists up to 100. |
+| `/model [provider:model]` | Choose from `models`; `default` or `reset` restores the channel choice. With an explicit base model, `--once` selects only your next prompt in this process. |
+| `/reasoning [level]` | OMP effort: none, minimal, low, medium, high, xhigh, max, persistent, auto or reset. Doesn't display private reasoning. |
+| `/queue message`, `/btw question` | Queue a normal turn, or ask without loading or saving this conversation. Both respect profile tool access. |
 | `/personality [name]` | Append a configured personality. `none` removes it. |
 | `/stop` | Cancel active and queued work for this chat, without a timeout cooldown. |
 | `/usage`, `/compress` | OMP session counts and OMP context compression. |
@@ -150,9 +152,49 @@ No timer resets conversations. OMP owns its history and context compression.
 Use text commands, not commands targeting an interactive OMP terminal. Channel
 settings resolve by thread ID, then parent channel. `channel_overrides` accepts
 `model`, `provider`, `system_prompt` and `allow_silence`. A channel system prompt
-replaces the persona; `channel_prompts` adds guidance. Only a bare `NO_REPLY` or
-`[SILENT]` is suppressed with `allow_silence: true`. Otherwise it becomes a
+replaces the persona; `channel_prompts` adds guidance. Only a standalone silence
+marker such as `NO_REPLY` or `[SILENT]` is suppressed with `allow_silence: true`. Otherwise it becomes a
 notice. Channels use installed OMP provider names.
+
+## Team controls
+
+Use `platforms` or `gateway.platforms`. The same keys work directly under a
+platform or inside `extra` (not both). Example with a trusted operator and a teammate:
+
+```yaml
+gateway:
+  platforms:
+    discord:
+      allowed_users: ["12", "34"]
+      allowed_channels: ["100"]
+      extra:
+        group_allow_from: ["12", "34"]
+        allow_admin_from: ["12"]
+        group_allow_admin_from: ["12"]
+        group_user_allowed_commands: [status, usage]
+      persephone:
+        access: read-host
+        gateUsers: ["34"]
+        gatedAccess: chat
+        gate:
+          url: http://127.0.0.1:9000/v1/systemone
+          instructions: Answer questions about this project.
+```
+
+`group_allow_from` replaces sender admission in rooms, not DMs. Pairing is
+DM-only. Admin lists restrict commands independently in DMs and groups;
+empty or omitted lists leave commands open to admitted users. Non-admins
+keep `/help`, `/commands`, `/whoami` and the listed commands. The DM list
+`user_allowed_commands` falls back to `group_user_allowed_commands` when empty.
+Admin status never grants admission or tools.
+
+With a [System One gate](../README.md#system-one), omit `gateUsers` to classify
+everyone. With a selection, only explicitly admitted IDs outside the selection
+skip classification. Role-only, paired and wildcard-only users still pass through
+the gate. Gated conversations are separate even in shared threads. `gatedAccess`
+can reduce the profile's tool access, never increase it. A rejected category with
+a nudge gets a disposable chat-only turn. `/stop` uses command permissions
+directly so it can cancel work even if the classifier is down.
 
 ## Delivery and scope
 

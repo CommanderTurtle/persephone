@@ -72,7 +72,7 @@ export function launch(p: Agent, m: Message, dir: string, tone: string, session?
   const model = session?.model ?? p.model;
   if (model) args.push("--model", model);
   let workspace: { id: string; explicitModel: boolean } | undefined;
-  if (p.kind === "personal") {
+  if (p.kind === "personal" && !session?.ephemeral) {
     const h = digest(
       p.id,
       p.transport,
@@ -117,5 +117,6 @@ export function launch(p: Agent, m: Message, dir: string, tone: string, session?
   const env = environment(p.modelEnv);
   for (const [name, value] of Object.entries(mcp?.env ?? {})) env[name] = value;
   return { args, cwd: p.kind === "personal" ? p.cwd : join(dir, "empty"), env,
+    ...(session?.effort ? { effort: session.effort } : {}),
     ...(workspace ? { workspace } : {}) };
 }

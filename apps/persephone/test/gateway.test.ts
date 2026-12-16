@@ -384,7 +384,7 @@ test("gate categories admit, nudge or decline inside the one classification requ
     });
   expect(await run("question")).toBe("");
   expect(await run("insightful")).toBe("");
-  expect(await run("trolling")).toBe("Answer once, dryly.");
+  expect(await run("trolling")).toEqual({ nudge: "Answer once, dryly." });
   expect(await run("harmful")).toBeNull();
   expect(await run("invented category")).toBeNull();
   // With categories the chosen id is the verdict: the score cannot decline on its own, because a plain

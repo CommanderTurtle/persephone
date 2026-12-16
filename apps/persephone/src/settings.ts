@@ -153,11 +153,15 @@ function platformProfile(type: Platform, input: unknown, common: Options, defaul
   const explicitAll = take(fields, "allow_all_users") ?? env[prefix + "ALLOW_ALL_USERS"];
   const allUsers = wildcard || flag(explicitAll, !allow.length && flag(env.GATEWAY_ALLOW_ALL_USERS));
   const local = mapping(take(fields, "persephone"));
+  const gateUsers = local.gateUsers ?? defaults.gateUsers;
+  const group = take(fields, "group_allow_from");
+  const commands = (field: string) => ids(take(fields, field), type).map((key) => key.replace(/^\/+/, "").toLowerCase());
   const p = {
     id: type,
     cwd: process.cwd(),
     ...defaults,
     ...local,
+    ...(gateUsers !== undefined ? { gateUsers: ids(gateUsers, type) } : {}),
     kind: "personal",
     direct: flag(take(fields, "direct"), true),
     allow,
@@ -165,6 +169,11 @@ function platformProfile(type: Platform, input: unknown, common: Options, defaul
     messaging: {
       ...common,
       ...policy(fields),
+      allow_admin_from: ids(take(fields, "allow_admin_from"), type),
+      group_allow_admin_from: ids(take(fields, "group_allow_admin_from"), type),
+      user_allowed_commands: commands("user_allowed_commands"),
+      group_user_allowed_commands: commands("group_user_allowed_commands"),
+      ...(group !== undefined ? { group_allow_from: ids(group, type) } : {}),
       allUsers,
       allRooms: channels === undefined || channels === "",
       home:
@@ -195,9 +204,13 @@ export function parseSettings(raw: string, env: Env = process.env): Config {
   }
   const profiles = take(input, "profiles") ?? [];
   if (!Array.isArray(profiles)) throw new Error("Expected a profiles list");
-  const platforms = mapping(take(input, "platforms"));
   const defaults = mapping(take(input, "persephone"));
   const gateway = mapping(take(input, "gateway"));
+  const platforms = mapping(take(input, "platforms"));
+  const nestedPlatforms = mapping(take(gateway, "platforms"));
+  if (Object.keys(nestedPlatforms).some((name) => Object.hasOwn(platforms, name)))
+    throw new Error("Duplicate platform settings");
+  Object.assign(platforms, nestedPlatforms);
   const shared = { ...policy(input), ...policy(gateway) };
   if (Object.keys(gateway).length) throw new Error("Unsupported gateway setting");
   for (const type of transports) {

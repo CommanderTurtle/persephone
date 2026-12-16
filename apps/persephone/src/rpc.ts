@@ -132,7 +132,7 @@ export async function prompt(
               break;
             case "set_event_filter":
               if (plan.workspace) request("get_state");
-              else dispatch();
+              else configure();
               break;
             case "get_state": {
               const file = data?.sessionFile;
@@ -161,6 +161,9 @@ export async function prompt(
               if (data?.cancelled !== false || !sessionDir || typeof data.sessionFile !== "string" ||
                   !isAbsolute(data.sessionFile) || relative(sessionDir, dirname(data.sessionFile)) ||
                   data.sessionId !== plan.workspace?.id) throw new Error("Unexpected workspace session");
+              configure();
+              break;
+            case "set_thinking_level":
               dispatch();
               break;
             case "set_host_tools": {
@@ -263,6 +266,11 @@ export async function prompt(
     signal.removeEventListener("abort", interrupt);
     if (result === undefined || child.exitCode === null) interrupt();
     await closed;
+  }
+
+  function configure() {
+    if (plan.effort && (!command || command === "retry")) request("set_thinking_level", { level: plan.effort });
+    else dispatch();
   }
 
   function dispatch() {

@@ -1,7 +1,8 @@
 import type { Run } from "./agent.ts";
 import { session, visible } from "./sessions.ts";
+import { commandAccess } from "./commands.ts";
 import type { Pairing } from "./pairing.ts";
-import { admitted, routed, conversation, secret, type Agent } from "./config.ts";
+import { admitted, routed, conversation, needsGate, secret, type Agent } from "./config.ts";
 import { classify } from "./gate.ts";
 import type { Message, Transport } from "./platform.ts";
 import type { State } from "./state.ts";
@@ -56,7 +57,7 @@ export class Gateway {
   receive = async (m: Message) => {
     if (this.stop.signal.aborted || !routed(this.p, m) || this.state.blocked(m)) return;
     const policy = this.p.kind === "personal" && this.p.messaging;
-    if (!admitted(this.p, m) && !(policy && this.pairing?.allowed(m.sender))) {
+    if (!admitted(this.p, m) && !(policy && m.direct && this.pairing?.allowed(m.sender))) {
       if (!policy || !m.direct || !this.pairing || policy.unauthorized_dm_behavior === "ignore") return;
       const code = this.pairing.request(m.sender, policy.unauthorized_dm_behavior);
       if (!code) return;
@@ -71,6 +72,10 @@ export class Gateway {
       );
     }
     if (++this.count % 64 === 0) this.state.prune();
+    if (this.p.kind === "personal" && policy && !commandAccess(this.p, m).allows(m.text)) {
+      if (!this.state.claim(m)) return;
+      return this.note(m, "This command requires permission in this chat. See /help.");
+    }
     if (policy && m.text.trim().toLowerCase() === "/stop") {
       if (!this.state.claim(m)) return;
       const key = conversation(m, this.p);
@@ -131,9 +136,17 @@ export class Gateway {
     };
     deadline.addEventListener("abort", expire, { once: true });
     try {
-      const tone = await this.gate(this.p.gate, m.text, secret, signal);
+      const personal = this.p.kind === "personal" ? this.p : undefined;
+      const gated = !personal || needsGate(personal, m);
+      const decision = gated ? await this.gate(this.p.gate, m.text, secret, signal) : "";
       signal.throwIfAborted();
-      if (tone === null) return m.respond ? this.note(m, "This request was declined.") : undefined;
+      if (decision === null) return m.respond ? this.note(m, "This request was declined.") : undefined;
+      const nudge = typeof decision !== "string" && !!personal;
+      const tone = typeof decision === "string" ? decision : decision.nudge;
+      const effective = personal && {
+        ...personal,
+        access: nudge ? "chat" as const : (gated && personal.gatedAccess) || personal.access,
+      };
       const limit = this.p.kind === "discord-public" ? this.p.limit : undefined;
       if (limit) {
         // A held sender is muted at intake, so the 🐢 lands once per window, never per message.
@@ -148,19 +161,24 @@ export class Gateway {
       }
       const original = m.text;
       const controlled = this.p.kind === "personal" && this.p.messaging;
+      if (personal?.gate && gated && m.route?.stopAtBot) {
+        const { stopAtBot: _, ...route } = m.route;
+        m = { ...m, route };
+      }
       if (this.io.prepare && !(controlled && original.trimStart().startsWith("/"))) {
         m = await this.io.prepare(m, signal);
         signal.throwIfAborted();
         prepared = true;
       }
-      const cfg =
-        this.p.kind === "personal" && this.p.messaging
-          ? session(this.state.db, this.p, m, original)
+      const cfg = nudge
+        ? { ephemeral: true, model: personal?.model, generation: 0, speaker: undefined, silence: false, command: undefined }
+        : effective?.messaging
+          ? session(this.state.db, effective, m, original)
           : undefined;
       // Backfill is prompt context, not part of the author's current archive entry.
       this.state.record({ ...m, text: original });
       const result =
-        typeof cfg === "string" ? { text: cfg, media: undefined } : await this.run(m, tone, signal, cfg);
+        typeof cfg === "string" ? { text: cfg, media: undefined } : await this.run(m, tone, signal, cfg, effective);
       signal.throwIfAborted();
       const text = cfg && typeof cfg !== "string" ? visible(result.text, cfg.silence) : result.text;
       deadline.removeEventListener("abort", expire);

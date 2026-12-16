@@ -1,10 +1,14 @@
 import type { Database } from "bun:sqlite";
 import type { Personal } from "./config.ts";
 import { conversation } from "./config.ts";
+import { commandAccess, controls } from "./commands.ts";
 import { digest } from "./launch.ts";
 import type { Message } from "./platform.ts";
 
 export type Session = {
+  ephemeral?: boolean;
+  prompt?: string;
+  effort?: string;
   generation: number;
   model: string | undefined;
   instructions?: string;
@@ -30,13 +34,6 @@ export function channel(p: Personal, m: Message) {
       (policy?.allow_silence || (p.transport.type === "slack" && m.route?.allowSilence === "1")),
   };
 }
-export const help = [
-  "/new · /reset — fresh conversation",
-  "/undo · /retry (chat only)",
-  "/title [name] · /resume [number or title]",
-  "/model [provider:model | default] · /personality [name | none]",
-  "/status · /whoami · /usage · /compress · /stop · /help",
-].join("\n");
 
 export function session(db: Database, p: Personal, m: Message, raw: string): Session | string {
   const policy = p.messaging!;
@@ -57,28 +54,38 @@ export function session(db: Database, p: Personal, m: Message, raw: string): Ses
         [string]
       >("SELECT COALESCE(MAX(touched),0)+1 AS tick FROM conversations WHERE scope=?")
       .get(scope)!.tick;
-  const fresh = () => {
+  const fresh = (title = "") => {
     db.run(
-      "INSERT INTO conversations(scope,n,touched) SELECT ?,COALESCE(MAX(n),-1)+1,? FROM conversations WHERE scope=?",
-      [scope, tick(), scope],
+      "INSERT INTO conversations(scope,n,touched,title) SELECT ?,COALESCE(MAX(n),-1)+1,?,? FROM conversations WHERE scope=?",
+      [scope, tick(), title, scope],
     );
     return current()!;
   };
-  if (command === "/help" || command === "/commands") return help;
-  if (command === "/whoami") return "Authorized on " + p.id + " · " + p.access;
-  if (policy.reset_triggers.includes(command) && !arg) {
-    return "Started conversation " + (fresh().n + 1) + ".";
+  const access = commandAccess(p, m);
+  if (!access.allows(raw)) return "This command requires permission in this chat. See /help.";
+  if (command === "/help" || command === "/commands") return controls
+    .filter(([name]) => access.allows("/" + name))
+    .map(([name, description]) => "/" + name + " — " + description).join("\n");
+  if (command === "/whoami") return "Authorized on " + p.id + " · " + p.access + (access.admin ? " · admin" : " · user");
+  const titleError = () => {
+    if (arg.length > 80 || /^\d+$/.test(arg) || /[<@>\x00-\x1f]/u.test(arg))
+      return "Choose a short nonnumeric title without mentions.";
+    if (db.query("SELECT 1 FROM conversations WHERE scope=? AND title=?").get(scope, arg))
+      return "Title already in use.";
+  };
+  if (policy.reset_triggers.includes(command)) {
+    const error = arg && titleError();
+    return error || "Started conversation " + (fresh(arg).n + 1) + (arg ? " · " + arg : "") + ".";
   }
   const row = current() ?? fresh();
   const label = (r: History) => String(r.n + 1) + (r.title ? " · " + r.title : "");
   if (command === "/resume") {
-    if (!arg) {
-      const all = db
-        .query<
-          History,
-          [string]
-        >("SELECT n,title FROM conversations WHERE scope=? ORDER BY touched DESC LIMIT 20")
-        .all(scope);
+    const search = arg.match(/^(?:find|search) (.+)$/i)?.[1];
+    if (!arg || arg === "full" || search) {
+      const all = db.query<History, [string, string, string, number]>(
+        "SELECT n,title FROM conversations WHERE scope=? AND (instr(lower(title),lower(?)) OR CAST(n+1 AS TEXT)=?) ORDER BY touched DESC LIMIT ?",
+      ).all(scope, search ?? "", search ?? "", arg ? 100 : 20);
+      if (!all.length) return "No matching conversation in this chat.";
       return all.map((r) => (r.n === row.n ? "* " : "") + label(r)).join("\n");
     }
     const target = db
@@ -93,16 +100,27 @@ export function session(db: Database, p: Personal, m: Message, raw: string): Ses
   }
   if (command === "/title") {
     if (!arg) return label(row);
-    if (arg.length > 80 || /^\d+$/.test(arg) || /[<@>\x00-\x1f]/u.test(arg))
-      return "Choose a short nonnumeric title without mentions.";
-    if (db.query("SELECT 1 FROM conversations WHERE scope=? AND title=? AND n<>?").get(scope, arg, row.n))
-      return "Title already in use.";
+    const error = arg === row.title ? undefined : titleError();
+    if (error) return error;
     db.run("UPDATE conversations SET title=? WHERE scope=? AND n=?", [arg, scope, row.n]);
     return "Title: " + arg;
   }
   const model = row.model && policy.models.includes(row.model) ? row.model : base.model;
+  const effort = db.query<{level: string}, [string, number]>(
+    "SELECT level FROM efforts WHERE scope=? AND n=?",
+  ).get(scope, row.n)?.level;
+  if (command === "/reasoning") {
+    if (!arg) return "Reasoning: " + (effort ?? "inherit");
+    const key = arg.toLowerCase();
+    const level = key === "reset" ? "inherit" : key === "none" ? "off" : key === "ultra" ? "max" : key;
+    if (!["inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto", "persistent"].includes(level))
+      return "Choose none, minimal, low, medium, high, xhigh, max, auto, persistent or reset. Private reasoning stays hidden.";
+    db.run("INSERT OR REPLACE INTO efforts VALUES (?,?,?)", [scope, row.n, level]);
+    return "Reasoning: " + level;
+  }
   const name =
     row.personality && Object.hasOwn(policy.personalities, row.personality) ? row.personality : undefined;
+  const onceKey = [scope, row.n, digest(m.sender)] as const;
   if (command === "/model") {
     if (!arg)
       return (
@@ -111,14 +129,23 @@ export function session(db: Database, p: Personal, m: Message, raw: string): Ses
         "\nAvailable: " +
         [...policy.models, "default"].join(", ")
       );
-    const next = policy.models.includes(arg) ? arg : arg.replace(/^([\w.-]+):/, "$1/");
-    if (arg !== "default" && !policy.models.includes(next)) return "Choose a configured model with /model.";
+    const once = rest.includes("--once");
+    const value = rest.filter((part) => part !== "--once").join(" ");
+    const reset = value === "default" || value === "reset";
+    const next = policy.models.includes(value) ? value : value.replace(/^([\w.-]+):/, "$1/");
+    if (!reset && !policy.models.includes(next)) return "Choose a configured model with /model.";
+    if (once) {
+      if (reset || !model) return "Choose a base model and then /model <name> --once.";
+      db.run("INSERT OR REPLACE INTO next_model VALUES (?,?,?,?)", [...onceKey, next]);
+      return "Next prompt only: " + next;
+    }
+    db.run("DELETE FROM next_model WHERE scope=? AND n=? AND sender=?", [...onceKey]);
     db.run("UPDATE conversations SET model=? WHERE scope=? AND n=?", [
-      arg === "default" ? null : next,
+      reset ? null : next,
       scope,
       row.n,
     ]);
-    return "Model: " + (arg === "default" ? (base.model ?? "installed default") : next);
+    return "Model: " + (reset ? (base.model ?? "installed default") : next);
   }
   if (command === "/personality") {
     if (!arg)
@@ -151,11 +178,18 @@ export function session(db: Database, p: Personal, m: Message, raw: string): Ses
           : command === "/compress"
             ? "compact"
             : undefined;
-  if (/^\/[a-z][\w-]*$/i.test(cmd) && !action) return "Unsupported chat command. See /help.";
+  const wrapped = command === "/btw" || command === "/queue";
+  if (wrapped && !arg) return "Usage: " + command + " <message>";
+  if (/^\/[a-z][\w-]*$/i.test(cmd) && !action && !wrapped) return "Unsupported chat command. See /help.";
+  const once = !action && db.query<{ model: string }, [string, number, string]>(
+    "DELETE FROM next_model WHERE scope=? AND n=? AND sender=? RETURNING model",
+  ).get(...onceKey)?.model;
   const shared = !m.direct && !(m.thread ? policy.thread_sessions_per_user : policy.group_sessions_per_user);
   return {
     ...base,
-    model,
+    model: once && policy.models.includes(once) ? once : model,
+    ...(effort ? { effort } : {}),
+    ...(wrapped ? { prompt: raw.trimStart().slice(cmd.length).trim(), ephemeral: command === "/btw" } : {}),
     generation: row.n,
     speaker: shared ? digest(scope, m.sender).slice(0, 16) : undefined,
     instructions: name ? base.instructions + "\n" + policy.personalities[name] : base.instructions,
@@ -164,6 +198,7 @@ export function session(db: Database, p: Personal, m: Message, raw: string): Ses
 }
 
 export function visible(text: string, allowSilence: boolean) {
-  if (!/^(?:NO_REPLY|\[SILENT\])$/i.test(text.trim())) return text;
+  const marker = text.replace(/\p{Cf}/gu, "").trim().replace(/^\[\s*(.*?)\s*\]$/u, "$1");
+  if (!/^(?:NO[_ ]REPLY|SILENT|静默|沉默|审核)$/iu.test(marker)) return text;
   return allowSilence ? "" : "The agent chose not to reply. Try asking directly.";
 }

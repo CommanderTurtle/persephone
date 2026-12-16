@@ -2,7 +2,7 @@ import { z } from "zod";
 import { card, emoji } from "./card.ts";
 import { Desktop } from "./desktop.ts";
 import { computer } from "./computer.ts";
-import { type Agent } from "./config.ts";
+import { type Agent, type Personal } from "./config.ts";
 import { draw } from "./draw.ts";
 import { launch } from "./launch.ts";
 import type { Media, Message, Transport } from "./platform.ts";
@@ -17,10 +17,11 @@ export type Run = (
   tone: string,
   signal: AbortSignal,
   session?: Session,
+  personal?: Personal,
 ) => Promise<{ text: string; media?: Media }>;
 
 export function agent(omp: string, p: Agent, state: State, transport: Transport): Run {
-  return async (m, tone, signal, session) => {
+  return async (m, tone, signal, session, personal) => {
     const vm = p.kind === "discord-public" && p.computer ? new Desktop(p.computer, signal) : undefined;
     const media: Media = { cards: [], images: new Map() };
     const tools: Tool[] = [];
@@ -52,8 +53,8 @@ export function agent(omp: string, p: Agent, state: State, transport: Transport)
     try {
       const text = await prompt(
         omp,
-        launch(p, m, state.dir, tone, session),
-        m.text,
+        launch(personal ?? p, m, state.dir, tone, session),
+        session?.prompt ?? m.text,
         tools,
         signal,
         session?.command,

@@ -9,23 +9,10 @@ import {
 import type { PersonalDiscord } from "./discord-settings.ts";
 import type { Message, Receive } from "../platform.ts";
 
+import { controls } from "../commands.ts";
+
 const tag = "Persephone: ";
-const commands: ChatInputApplicationCommandData[] = [
-  ["help", "Show conversation commands"],
-  ["status", "Show this session's model and permissions"],
-  ["whoami", "Show your access"],
-  ["new", "Start a fresh conversation"],
-  ["reset", "Start a fresh conversation"],
-  ["stop", "Stop this conversation's pending work"],
-  ["usage", "Show session usage"],
-  ["compress", "Compact the conversation"],
-  ["undo", "Rewind your last turn, not external actions"],
-  ["retry", "Retry your last chat turn"],
-  ["model", "Show or change the model", "Provider:model or default"],
-  ["title", "Show or change the title", "Title"],
-  ["resume", "List or resume conversations", "Number or title"],
-  ["personality", "Show or change the personality", "Name or none"],
-].map(([name, description, hint]) => ({
+const commands: ChatInputApplicationCommandData[] = controls.map(([name, description, hint]) => ({
   type: ApplicationCommandType.ChatInput,
   name: name!,
   description: tag + description,

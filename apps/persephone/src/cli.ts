@@ -77,11 +77,15 @@ export function explain(p: Profile, root: string) {
             allowAllUsers: p.messaging.allUsers,
             unauthorizedDM: p.messaging.unauthorized_dm_behavior,
             homeConfigured: !!p.messaging.home,
+            dmAdmins: p.messaging.allow_admin_from.length,
+            groupAdmins: p.messaging.group_allow_admin_from.length,
             allowedRoles:
               p.transport.type === "discord" ? p.transport.options.allowedRoles?.length : undefined,
           }
         : {}),
       access: p.access,
+      gatedAccess: p.gate ? p.gatedAccess ?? p.access : undefined,
+      selectedGateUsers: p.gateUsers?.length,
       sessionStore: p.sessionStore,
       subagents: p.access === "native-with-subagents",
       session: p.messaging

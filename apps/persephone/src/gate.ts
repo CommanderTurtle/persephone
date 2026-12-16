@@ -8,7 +8,7 @@ export async function classify(
   secret: Secret,
   signal: AbortSignal,
   http: Requester = fetch,
-): Promise<string | null> {
+): Promise<string | { nudge: string } | null> {
   if (!gate) return "";
   const categories = gate.categories;
   const questions = {
@@ -49,7 +49,7 @@ export async function classify(
     const chosen = categories.entries.find((c) => c.id === record(answers.category).choice);
     // An unlisted category fails closed. A rejected one still answers when it carries a nudge.
     if (!chosen) return null;
-    if (!categories.success.includes(chosen.id)) return chosen.instruction ?? null;
+    if (!categories.success.includes(chosen.id)) return chosen.instruction ? { nudge: chosen.instruction } : null;
   } else {
     const score = record(answers.admit).noul;
     if (typeof score !== "number" || !Number.isFinite(score) || score < gate.minNoul || score > 1) return null;

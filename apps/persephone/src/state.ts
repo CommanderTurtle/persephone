@@ -63,6 +63,8 @@ export class State {
         "COMMIT",
         "CREATE TABLE IF NOT EXISTS conversations (scope TEXT, n INTEGER, touched INTEGER, title TEXT DEFAULT '', model TEXT, personality TEXT, PRIMARY KEY(scope,n))",
         "CREATE INDEX IF NOT EXISTS current_session ON conversations(scope,touched DESC)",
+        "CREATE TABLE IF NOT EXISTS efforts (scope TEXT, n INTEGER, level TEXT NOT NULL, PRIMARY KEY(scope,n))",
+        "CREATE TEMP TABLE IF NOT EXISTS next_model (scope TEXT, n INTEGER, sender TEXT, model TEXT, PRIMARY KEY(scope,n,sender))",
         "CREATE TABLE IF NOT EXISTS seen (id TEXT PRIMARY KEY, expires INTEGER)",
         "CREATE TABLE IF NOT EXISTS blocked (sender TEXT PRIMARY KEY, expires INTEGER)",
         "CREATE TABLE IF NOT EXISTS turns (sender TEXT, at INTEGER)",

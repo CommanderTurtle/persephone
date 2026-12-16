@@ -2912,3 +2912,8 @@ The operator may choose OMP's cwd-scoped store instead of the connector's privat
 Separate conversation namespaces prevent implicit migration. No worker reads transcript files
 or attaches to a running TUI. Workspace mode deliberately exposes the conversation to local
 OMP users and their edits to the conversation's participants; it grants no collaboration links.
+
+Personal messenger admission, command permissions and System One classification are
+independent. Explicitly selected gated participants cannot inherit the operator's
+thread or stop it, even when both use the same tool tier. Category nudges in
+personal chats run without history or tools. The public bot keeps its own policy.
