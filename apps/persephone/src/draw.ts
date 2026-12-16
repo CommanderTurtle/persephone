@@ -6,17 +6,32 @@ import { tool, words } from "./tool.ts";
 import { environment } from "./launch.ts";
 import type { Media } from "./platform.ts";
 
+/** One line, at most 200 characters: why the encoder gave up, never its whole transcript. Bun and
+ * Rust both print the message above their footer, so the message wins over the last line. */
+function reason(why: string) {
+  const lines = why.trim().split("\n").filter(Boolean);
+  const message = lines.find((l) => /^(?:error|panic|fatal)\b|panicked at|memory allocation/iu.test(l.trim())) ??
+    lines.at(-1);
+  return (message ?? "").trim().slice(0, 200) || "no output";
+}
+
 async function run(args: string[], signal: AbortSignal, cwd: string, svg?: string) {
   signal.throwIfAborted();
   const child = Bun.spawn(args, {
-    cwd, env: environment(), stdin: svg ? new Blob([svg]) : "ignore", stdout: "pipe", stderr: "ignore",
+    cwd, env: environment(), stdin: svg ? new Blob([svg]) : "ignore", stdout: "pipe", stderr: "pipe",
   });
   const kill = () => child.kill(9);
   signal.addEventListener("abort", kill, { once: true });
   try {
-    const [bytes, code] = await Promise.all([new Response(child.stdout).bytes(), child.exited]);
+    // Drain both pipes at once: an undrained stderr deadlocks a chatty avifenc, and that first line
+    // is the only surviving record of why resvg or the encoder gave up.
+    const [bytes, why, code] = await Promise.all([
+      new Response(child.stdout).bytes(),
+      new Response(child.stderr).text().catch(() => ""),
+      child.exited,
+    ]);
     signal.throwIfAborted();
-    if (code) throw new Error("Drawing failed");
+    if (code) throw new Error("Drawing failed: " + reason(why));
     return bytes;
   } finally {
     signal.removeEventListener("abort", kill);

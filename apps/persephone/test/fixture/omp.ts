@@ -69,15 +69,21 @@ for await (const line of createInterface({ input: process.stdin })) {
     ok();
     send({ type: "prompt_result", id: "prompt", status: "completed", agentInvoked: true, sessionSettled: true });
   } else if (type === "host_tool_result") {
-    if (!result.content[0].text.includes("docs/")) process.exit(2);
-    send({
-      type: "prompt_result",
-      id: "prompt",
-      status: mode === "fail" ? "error" : "completed",
-      agentInvoked: true,
-      sessionSettled: false,
-    });
-    send({ type: "session_settled" });
+    // A failed host tool answers with one fixed sentence carrying no path, which the client must
+    // survive; its reason reaches the operator on stderr, so the stub only checks the run finishes.
+    if (JSON.parse(line).isError)
+      send({ type: "prompt_result", id: "prompt", status: "completed", agentInvoked: true, sessionSettled: true });
+    else {
+      if (!result.content[0].text.includes("docs/")) process.exit(2);
+      send({
+        type: "prompt_result",
+        id: "prompt",
+        status: mode === "fail" ? "error" : "completed",
+        agentInvoked: true,
+        sessionSettled: false,
+      });
+      send({ type: "session_settled" });
+    }
   } else if (type === "get_last_assistant_text") ok({ text: "Only the final response" });
   else if (type === "get_session_stats")
     ok({ sessionId: "never-send", sessionFile: "private", totalMessages: 8,

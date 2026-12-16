@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { HANG_DEADLINE_MS } from "../../gateway/test/test-support.ts";
 import { environment } from "../src/launch.ts";
 import { frames } from "../src/frames.ts";
-import { prompt, type Steering } from "../src/rpc.ts";
+import { prompt, type Steering, type Tool } from "../src/rpc.ts";
 import { shelf } from "../src/shelf.ts";
 
 function run(mode: string, signal = AbortSignal.timeout(HANG_DEADLINE_MS)) {
@@ -147,4 +147,34 @@ test("rewind walks the active chain, never sends a stale or other user's turn", 
   expect(await undo("undo")).toContain("Rewound");
   expect(await undo("retry")).toBe("Only the final response");
   expect(await undo("retry", "different")).toContain("No matching");
+});
+
+test("a host tool that throws tells the operator why, not just that something was unavailable", async () => {
+  const exploding: Tool = {
+    name: "_boom",
+    description: "Always fails.",
+    parameters: {},
+    invoke: async () => {
+      throw new Error("Drawing failed: memory allocation of 9223372036854775807 bytes failed");
+    },
+  };
+  const lines: string[] = [];
+  const printed = console.error;
+  console.error = (...parts: unknown[]) => lines.push(parts.join(" "));
+  try {
+    await prompt(
+      process.execPath,
+      {
+        cwd: import.meta.dir,
+        env: environment(),
+        args: ["--no-env-file", join(import.meta.dir, "fixture", "omp.ts"), "ok"],
+      },
+      "unused",
+      [exploding],
+      AbortSignal.timeout(HANG_DEADLINE_MS),
+    );
+  } finally {
+    console.error = printed;
+  }
+  expect(lines.some((l) => l.startsWith("Host tool failed: _boom") && l.includes("memory allocation"))).toBe(true);
 });

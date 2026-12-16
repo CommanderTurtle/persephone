@@ -81,7 +81,13 @@ export async function prompt(
       const content = await tool.invoke(input, scope);
       scope.throwIfAborted();
       write({ type: "host_tool_result", id, result: { content } });
-    } catch {
+    } catch (e) {
+      // The model only ever sees one fixed sentence, so the reason has to reach the operator here or
+      // a failed drawing, recall or reaction disappears entirely.
+      if (!lifetime.signal.aborted)
+        console.error(
+          "Host tool failed: " + name + " " + (e instanceof Error ? e.message.slice(0, 200) : "unknown"),
+        );
       if (!scope.aborted)
         write({
           type: "host_tool_result",
