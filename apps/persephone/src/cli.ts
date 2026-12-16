@@ -82,6 +82,7 @@ export function explain(p: Profile, root: string) {
           }
         : {}),
       access: p.access,
+      sessionStore: p.sessionStore,
       subagents: p.access === "native-with-subagents",
       session: p.messaging
         ? {
@@ -221,6 +222,7 @@ export async function main(argv: string[]) {
           id: "personal",
           kind: "personal",
           cwd: process.cwd(),
+          sessionStore: "workspace",
           access: "chat",
           allow: ["YOUR_DISCORD_USER_ID"],
           direct: true,
@@ -233,7 +235,7 @@ export async function main(argv: string[]) {
       ? JSON.stringify(starter, null, 2) + "\n"
       : stringify({
           omp: "omp",
-          persephone: { cwd: process.cwd(), access: "chat" },
+          persephone: { cwd: process.cwd(), access: "chat", sessionStore: "workspace" },
           platforms: {
             discord: {
               enabled: true,

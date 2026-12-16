@@ -17,6 +17,13 @@ Production deployment requires Bun `>=1.4.5` for v0.13.0, TUN-mode Tailscale Ser
 
 ## Additive activity compatibility
 
+Messaging is independent of collaboration discovery. With `sessionStore: workspace`,
+the messaging worker starts a fresh RPC process in the configured cwd. It uses
+`get_state` to obtain OMP's workspace directory, checks `get_session_lease`, and
+binds a conversation-specific UUID with `open_session` in that directory only.
+Busy or ambiguous sessions do not receive prompts. Normal completion closes
+stdin, drains output and requires exit code zero before delivering a reply.
+
 Under registry v1 ([Protocol](PROTOCOL.md)), the gateway validates only the fields it reads and ignores unknown additive fields ([ADR-028](DECISIONS.md#adr-028--consume-mainline-omp-discovery-and-resolve-capabilities-only-at-launch)). Any snapshot naming `prompt`, `question`, `options`, `prefill`, `answer`, `requestId`, or `count` is refused as a privacy violation.
 
 The minimum host stays at `18.1.20` with the `v19.4.9` engineering baseline. The registry, collab settings, and local-socket and named-pipe query endpoints are unchanged since `v19.4.6`; the touch broker is a separate OMP daemon protocol that the gateway does not read. Hosts from `v19.2.0` rotate the collaboration generation on rewind as they already do on `/new` and `/fork`. From `v19.4.9`, a host restarts a guest's transcript read after a rewrite when the guest sends the optional transcript file identity ([PR #21460](https://github.com/can1357/oh-my-pi/pull/21460)); the embedded client, still on `v19.4.6` source, does not send it and reads as before.

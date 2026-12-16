@@ -3,6 +3,8 @@
 omp: omp
 persephone:
   access: chat
+  # Set cwd to the absolute workspace where you run omp --resume.
+  sessionStore: workspace
   persona: "You are Persephone. {{tone}}"
   timeout: 180
   cooldown: 60

@@ -1,4 +1,5 @@
 import { createInterface } from "node:readline";
+import { join } from "node:path";
 const send = (o: object) => console.log(JSON.stringify(o));
 const mode = process.argv[2];
 if (mode === "stall") await Bun.sleep(1000000);
@@ -11,9 +12,16 @@ send({
 });
 let tools: string[] = [];
 for await (const line of createInterface({ input: process.stdin })) {
-  const { type, id, tools: defs, result, message } = JSON.parse(line);
+  const { type, id, tools: defs, result, message, sessionDir, sessionId, provider, modelId } = JSON.parse(line);
   const ok = (data?: unknown) => send({ id, type: "response", success: true, command: type, data });
-  if (type === "get_entries") {
+  if (type === "get_state") {
+    ok({ sessionFile: join(import.meta.dir, "boot"), model: { provider: "example", id: "tiny" } });
+  } else if (type === "get_session_lease") {
+    ok({ held: mode === "busy" ? ["held"] : [], unknown: [] });
+  } else if (type === "open_session") {
+    if (sessionDir !== import.meta.dir || provider !== "example" || modelId !== "tiny") process.exit(7);
+    ok({ sessionId, sessionFile: join(sessionDir, mode === "moved" ? "../other" : "current"), cancelled: false });
+  } else if (type === "get_entries") {
     const user = (id: string) => ({
       id,
       parentId: null,
@@ -63,3 +71,4 @@ for await (const line of createInterface({ input: process.stdin })) {
   else if (type === "compact") ok({ summary: "private" });
   else ok();
 }
+if (mode === "flush-failed") process.exit(1);

@@ -109,6 +109,7 @@ const personal = z
     ...base,
     kind: z.literal("personal"),
     cwd: path,
+    sessionStore: z.enum(["private", "workspace"]).default("private"),
     access: z.enum(["chat", "read-host", "edit-host", "native-with-subagents"]).default("chat"),
     allow: z.array(exact).refine(unique),
     messaging: messaging.optional(),

@@ -40,7 +40,8 @@ export const help = [
 
 export function session(db: Database, p: Personal, m: Message, raw: string): Session | string {
   const policy = p.messaging!;
-  const scope = digest(p.id, p.transport, p.access, p.cwd, p.persona, p.model, conversation(m, p));
+  const scope = digest(p.id, p.transport, p.access, p.cwd, p.persona, p.model, conversation(m, p),
+    ...(p.sessionStore === "workspace" ? ["workspace"] : []));
   const base = channel(p, m);
   const [cmd = "", ...rest] = raw.trim().split(/\s+/);
   const arg = rest.join(" ");

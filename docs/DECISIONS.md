@@ -2905,3 +2905,10 @@ keeps only ids, mutes, receipts and counters, so it stays bounded by retention e
 **Room scope:** A turn receives a virtual view of its current room or thread, not the archive
 directory. All three tools filter expired blocks before returning text. The paging cursor tracks
 Discord's raw page even when bots and non-text posts are omitted. Reply backfill is prompt-only.
+
+## Workspace messaging sessions
+
+The operator may choose OMP's cwd-scoped store instead of the connector's private store.
+Separate conversation namespaces prevent implicit migration. No worker reads transcript files
+or attaches to a running TUI. Workspace mode deliberately exposes the conversation to local
+OMP users and their edits to the conversation's participants; it grants no collaboration links.

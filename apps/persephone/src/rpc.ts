@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { dirname, isAbsolute, relative } from "node:path";
 import type { Session } from "./sessions.ts";
 import { latest, prefix } from "./rewind.ts";
 import { frames, physical } from "./frames.ts";
@@ -22,6 +23,7 @@ export async function prompt(
   speaker?: string,
 ) {
   signal.throwIfAborted();
+  signal.throwIfAborted();
   const grouped = process.platform !== "win32";
   const child = spawn(omp, plan.args, {
     cwd: plan.cwd,
@@ -31,11 +33,11 @@ export async function prompt(
     stdio: ["pipe", "pipe", "ignore"],
   });
   const lifetime = new AbortController();
-  const closed = new Promise<void>((resolve) => {
-    child.once("close", () => resolve());
+  const closed = new Promise<number | null>((resolve) => {
+    child.once("close", resolve);
     child.once("error", () => {
       child.stdout.destroy();
-      resolve();
+      resolve(null);
     });
   });
   const interrupt = () => {
@@ -88,6 +90,17 @@ export async function prompt(
   }
 
   let rewind: ReturnType<typeof latest>;
+  let sessionDir: string | undefined;
+  let model: { provider: string; modelId: string } | undefined;
+  let result: string | undefined;
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  function finish(text: string) {
+    // OMP can report a failed session write only on shutdown. Drain stdout until EOF.
+    result = text;
+    lifetime.abort();
+    grace = setTimeout(interrupt, 10_000);
+    child.stdin.end();
+  }
   let phase = "ready";
   const request = (type: string, fields: object = {}) => {
     phase = type;
@@ -96,6 +109,7 @@ export async function prompt(
   try {
     for await (const event of frames(child.stdout)) {
       signal.throwIfAborted();
+      if (result !== undefined) continue;
       switch (event.type) {
         case "ready":
           if (
@@ -117,25 +131,38 @@ export async function prompt(
               request("set_event_filter", { events: [] });
               break;
             case "set_event_filter":
-              if (command) {
-                request(command === "undo" || command === "retry" ? "get_entries" : command);
-                break;
-              }
-              if (tools.length) {
-                request("set_host_tools", {
-                  tools: tools.map(({ name, description, parameters }) => ({
-                    name,
-                    label: name,
-                    description,
-                    parameters,
-                    loadMode: "essential",
-                  })),
-                });
-                break;
-              }
-              sendPrompt();
+              if (plan.workspace) request("get_state");
+              else dispatch();
               break;
-
+            case "get_state": {
+              const file = data?.sessionFile;
+              if (!plan.workspace || typeof file !== "string" || !isAbsolute(file))
+                throw new Error("Workspace store unavailable");
+              sessionDir = dirname(file);
+              if (plan.workspace.explicitModel) {
+                const m = data?.model as { provider?: string; id?: string } | undefined;
+                if (!m || typeof m.provider !== "string" || typeof m.id !== "string")
+                  throw new Error("Missing selected model");
+                model = { provider: m.provider, modelId: m.id };
+              }
+              request("get_session_lease", { sessionIds: [plan.workspace.id] });
+              break;
+            }
+            case "get_session_lease":
+              if (!Array.isArray(data?.held) || !Array.isArray(data.unknown))
+                throw new Error("Invalid session lease response");
+              if (data.held.length || data.unknown.length) {
+                finish("This session is busy or unavailable. Close it in OMP and try again.");
+                break;
+              }
+              request("open_session", { sessionDir, sessionId: plan.workspace!.id, ...model });
+              break;
+            case "open_session":
+              if (data?.cancelled !== false || !sessionDir || typeof data.sessionFile !== "string" ||
+                  !isAbsolute(data.sessionFile) || relative(sessionDir, dirname(data.sessionFile)) ||
+                  data.sessionId !== plan.workspace?.id) throw new Error("Unexpected workspace session");
+              dispatch();
+              break;
             case "set_host_tools": {
               const names = data?.toolNames;
               if (
@@ -153,32 +180,43 @@ export async function prompt(
               break;
             case "get_entries":
               rewind = latest(data, speaker);
-              if (!rewind) return "No matching turn to rewind in this conversation.";
+              if (!rewind) {
+                finish("No matching turn to rewind in this conversation.");
+                break;
+              }
               request("navigate_tree", { entryId: rewind.id, summarize: false });
               break;
             case "navigate_tree":
-              if (!rewind || data?.cancelled !== false || data.aborted) return "Conversation not changed.";
+              if (!rewind || data?.cancelled !== false || data.aborted) {
+                finish("Conversation not changed.");
+                break;
+              }
               // Navigation moves the in-memory leaf. A label journals the new path before exit.
               request("set_label", { entryId: rewind.id, label: command === "undo" ? "Undone" : "Retried" });
               break;
             case "set_label":
-              if (command !== "retry" || !rewind)
-                return "Rewound the conversation. External actions are unchanged.";
+              if (command !== "retry" || !rewind) {
+                finish("Rewound the conversation. External actions are unchanged.");
+                break;
+              }
               text = rewind.text;
               sendPrompt();
               break;
             case "compact":
-              return "Conversation compressed.";
+              finish("Conversation compressed.");
+              break;
             case "get_session_stats": {
               const total = (data?.tokens as { total?: unknown } | undefined)?.total;
               if (!Number.isSafeInteger(total) || !Number.isSafeInteger(data?.totalMessages))
                 throw new Error("Invalid usage");
-              return String(data!.totalMessages) + " messages · " + String(total) + " tokens";
+              finish(String(data!.totalMessages) + " messages · " + String(total) + " tokens");
+              break;
             }
             case "get_last_assistant_text":
               if (typeof data?.text !== "string" || !data.text.trim() || data.text.length > 64000)
                 throw new Error("Missing or excessive response");
-              return data.text;
+              finish(data.text);
+              break;
           }
           break;
         }
@@ -215,11 +253,26 @@ export async function prompt(
           throw new Error("Interactive confirmation unavailable");
       }
     }
-    throw new Error("OMP disconnected");
+    if (result === undefined) throw new Error("OMP disconnected");
+    const code = await closed;
+    signal.throwIfAborted();
+    if (code !== 0) throw new Error("OMP could not settle the session");
+    return result;
   } finally {
+    clearTimeout(grace);
     signal.removeEventListener("abort", interrupt);
-    interrupt();
+    if (result === undefined || child.exitCode === null) interrupt();
     await closed;
+  }
+
+  function dispatch() {
+    if (command) request(command === "undo" || command === "retry" ? "get_entries" : command);
+    else if (tools.length) request("set_host_tools", {
+      tools: tools.map(({ name, description, parameters }) => ({
+        name, label: name, description, parameters, loadMode: "essential",
+      })),
+    });
+    else sendPrompt();
   }
 
   function sendPrompt() {

@@ -14,12 +14,20 @@ function run(mode: string, signal = AbortSignal.timeout(HANG_DEADLINE_MS)) {
       cwd: import.meta.dir,
       env: environment(),
       args: ["--no-env-file", join(import.meta.dir, "fixture", "omp.ts"), mode],
+      ...(["workspace", "busy", "moved"].includes(mode) ?
+        { workspace: { id: "test", explicitModel: true } } : {}),
     },
     '/quit\n@/not/a/file @"a b" @s:name',
     shelf({ docs: import.meta.dir }),
     signal,
   );
 }
+test("RPC waits for a durable exit and binds only the requested free workspace session", async () => {
+  await expect(run("flush-failed")).rejects.toThrow("settle");
+  expect(await run("workspace")).toBe("Only the final response");
+  expect(await run("busy")).toContain("busy");
+  await expect(run("moved")).rejects.toThrow("Unexpected workspace");
+});
 test("RPC: restriction survives startup, host tool, acknowledgment, result and settlement", async () => {
   const name = "PERSEPHONE_TEST_SECRET";
   const prev = process.env[name];

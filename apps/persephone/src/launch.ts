@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { conversation, secret, type Agent } from "./config.ts";
 import type { Session } from "./sessions.ts";
@@ -71,6 +71,7 @@ export function launch(p: Agent, m: Message, dir: string, tone: string, session?
   if (mcp) args.push("--only-mcp", mcp.only.join(","));
   const model = session?.model ?? p.model;
   if (model) args.push("--model", model);
+  let workspace: { id: string; explicitModel: boolean } | undefined;
   if (p.kind === "personal") {
     const h = digest(
       p.id,
@@ -81,6 +82,7 @@ export function launch(p: Agent, m: Message, dir: string, tone: string, session?
       p.persona,
       conversation(m, p),
       ...(session ? [session.generation] : []),
+      ...(p.sessionStore === "workspace" ? ["workspace", dir] : []),
     );
     const uuid = [
       h.slice(0, 8),
@@ -89,7 +91,11 @@ export function launch(p: Agent, m: Message, dir: string, tone: string, session?
       "a" + h.slice(17, 20),
       h.slice(20, 32),
     ].join("-");
-    args.push("--session-dir", join(dir, "sessions"), "--session-id", uuid);
+    if (p.sessionStore === "workspace") {
+      // A CLI resume by ID may follow another project. Bind only inside OMP's actual cwd store via RPC.
+      workspace = { id: uuid, explicitModel: !!model };
+      args.push("--session-id", randomUUID());
+    } else args.push("--session-dir", join(dir, "sessions"), "--session-id", uuid);
   } else args.push("--no-session");
   // An RPC conversation can outlive one message. Per-turn trusted guidance goes in this process's prompt.
   const instructions = session?.instructions ?? p.persona;
@@ -110,5 +116,6 @@ export function launch(p: Agent, m: Message, dir: string, tone: string, session?
   );
   const env = environment(p.modelEnv);
   for (const [name, value] of Object.entries(mcp?.env ?? {})) env[name] = value;
-  return { args, cwd: p.kind === "personal" ? p.cwd : join(dir, "empty"), env };
+  return { args, cwd: p.kind === "personal" ? p.cwd : join(dir, "empty"), env,
+    ...(workspace ? { workspace } : {}) };
 }

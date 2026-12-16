@@ -159,6 +159,12 @@ test("controls persist across restarts, obey thread isolation and never change t
   };
   try {
     const before = model();
+    expect(before).toContain("--session-dir");
+    const project = { ...p, sessionStore: "workspace" as const };
+    const bind = (sender: string) => launch(project, { ...msg, sender }, state.dir, "");
+    expect(bind("A").args).not.toContain("--session-dir");
+    expect(bind("A").workspace?.id).toBe(bind("A").workspace?.id);
+    expect(bind("A").workspace?.id).not.toBe(bind("B").workspace?.id);
     expect(before).toContain("local/small");
     expect(before.join(" ")).toContain("parent\nBe concise");
     expect(run("/title One")).toContain("One");

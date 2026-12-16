@@ -111,6 +111,25 @@ Revocation stops subsequent admission by pairing; remove any other grants too.
 
 ## Conversations
 
+`persephone.cwd` selects an absolute workspace. Set it globally or under
+`platforms.<name>.persephone` to override it for one connector. New starters use:
+
+```yaml
+persephone:
+  cwd: /srv/projects/example
+  sessionStore: workspace
+```
+
+After the first completed reply, run `omp --resume` in that directory as the
+same OS user. Close the interactive session before sending another message.
+The CLI and connector share this history, including any text you add locally.
+Use only with trusted participants. This doesn't publish a web session.
+
+Omitting `sessionStore` keeps existing installations on `private` storage in
+Persephone's state directory. Switching stores starts a separate conversation
+list; switching back restores the old list. No copying or importing is done.
+Public and discussion profiles never save OMP sessions.
+
 Controls apply to the current conversation. By default a DM is private, group
 sessions are per user (`group_sessions_per_user: true`) and threads are shared
 (`thread_sessions_per_user: false`). Participants in a shared thread can manage

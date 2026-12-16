@@ -221,7 +221,9 @@ Never put personal accounts, tokens, host files or your normal desktop there.
   owner-controlled path on local storage. Protect its ACLs on Windows. It
   contains a separate SQLite database per connector, personal OMP session
   files and RoboOMP setup files. Do not reuse an ID for another audience.
-- Personal sessions are partitioned by profile, transport settings, access,
+- Personal sessions use [private or workspace storage](docs/messaging.md#conversations).
+  Only workspace sessions appear in the normal `omp --resume` picker.
+  They are partitioned by profile, transport settings, access,
   cwd, model, persona, guild and room. YAML messaging profiles share threads by default; explicit JSON profiles also partition by sender. A change to these can
   start a fresh conversation. Personal transcripts aren't governed by the
   public history TTL. Public and board turns use `--no-session`.
