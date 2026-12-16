@@ -79,6 +79,7 @@ export function explain(p: Profile, root: string) {
             homeConfigured: !!p.messaging.home,
             dmAdmins: p.messaging.allow_admin_from.length,
             groupAdmins: p.messaging.group_allow_admin_from.length,
+            busyInputMode: p.messaging.busy_input_mode,
             allowedRoles:
               p.transport.type === "discord" ? p.transport.options.allowedRoles?.length : undefined,
           }
@@ -108,6 +109,7 @@ export function explain(p: Profile, root: string) {
           reactions: p.reactions,
           cards: p.cards,
           drawings: p.drawings,
+          animatedDrawings: p.drawings && !!Bun.which("avifenc"),
           computer: p.computer ? { ...p.computer, sharedScreenshots: true } : false,
           controllers: p.mcp ? { servers: p.mcp.only, builtinTools: p.mcp.tools } : false,
           rateWindow: p.limit ?? false,

@@ -97,6 +97,7 @@ function home(type: Platform, v: unknown) {
   return { id: identifier(chat_id), threadId: thread_id == null ? undefined : identifier(thread_id) };
 }
 const controls = [
+  "busy_input_mode",
   "unauthorized_dm_behavior",
   "unauthorized_dm_decline_message",
   "thread_sessions_per_user",

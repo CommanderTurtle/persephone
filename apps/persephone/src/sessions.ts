@@ -14,9 +14,16 @@ export type Session = {
   instructions?: string;
   silence: boolean;
   speaker: string | undefined;
-  command: undefined | "compact" | "get_session_stats" | "undo" | "retry";
+  command: undefined | "compact" | "get_session_stats" | "insights" | "undo" | "retry" | "btw";
 };
 type History = { n: number; title: string; model: string | null; personality: string | null };
+const actions = new Map<string, Session["command"]>([
+  ["/undo", "undo"],
+  ["/retry", "retry"],
+  ["/usage", "get_session_stats"],
+  ["/insights", "insights"],
+  ["/compress", "compact"],
+]);
 export function channel(p: Personal, m: Message) {
   const policy = p.messaging;
   const find = <T>(map?: Record<string, T>) => {
@@ -63,10 +70,17 @@ export function session(db: Database, p: Personal, m: Message, raw: string): Ses
   };
   const access = commandAccess(p, m);
   if (!access.allows(raw)) return "This command requires permission in this chat. See /help.";
-  if (command === "/help" || command === "/commands") return controls
-    .filter(([name]) => access.allows("/" + name))
-    .map(([name, description]) => "/" + name + " — " + description).join("\n");
-  if (command === "/whoami") return "Authorized on " + p.id + " · " + p.access + (access.admin ? " · admin" : " · user");
+  if (command === "/help" || command === "/commands" || command === "/whoami") {
+    const available = controls
+      .filter(([name]) => !["new", "reset"].includes(name))
+      .map(([name, description]) => ["/" + name, description] as const);
+    for (const reset of policy.reset_triggers) available.push([reset, "Start a fresh conversation"]);
+    const shown = available.filter(([key]) => access.allows(key));
+    if (command === "/whoami")
+      return [p.id, m.direct ? "DM" : m.thread ? "thread" : "group", p.access, access.tier].join(" · ") +
+        "\n" + shown.map(([key]) => key).join(" ");
+    return shown.map(([key, description]) => key + " — " + description).join("\n");
+  }
   const titleError = () => {
     if (arg.length > 80 || /^\d+$/.test(arg) || /[<@>\x00-\x1f]/u.test(arg))
       return "Choose a short nonnumeric title without mentions.";
@@ -80,8 +94,8 @@ export function session(db: Database, p: Personal, m: Message, raw: string): Ses
   const row = current() ?? fresh();
   const label = (r: History) => String(r.n + 1) + (r.title ? " · " + r.title : "");
   if (command === "/resume") {
-    const search = arg.match(/^(?:find|search) (.+)$/i)?.[1];
-    if (!arg || arg === "full" || search) {
+    const search = arg.match(/^(?:all )?(?:full )?(?:find|search) (.+)$/i)?.[1];
+    if (!arg || /^(?:all(?: full)?|full)$/i.test(arg) || search) {
       const all = db.query<History, [string, string, string, number]>(
         "SELECT n,title FROM conversations WHERE scope=? AND (instr(lower(title),lower(?)) OR CAST(n+1 AS TEXT)=?) ORDER BY touched DESC LIMIT ?",
       ).all(scope, search ?? "", search ?? "", arg ? 100 : 20);
@@ -168,17 +182,11 @@ export function session(db: Database, p: Personal, m: Message, raw: string): Ses
     return [label(row), model ?? "installed default", p.access, name].filter(Boolean).join(" · ");
   if (command === "/retry" && (p.access !== "chat" || p.gate))
     return "Send the request again. This profile cannot replay actions.";
-  const action =
-    command === "/undo"
-      ? "undo"
-      : command === "/retry"
-        ? "retry"
-        : command === "/usage"
-          ? "get_session_stats"
-          : command === "/compress"
-            ? "compact"
-            : undefined;
-  const wrapped = command === "/btw" || command === "/queue";
+  if (command === "/insights" && arg) return "Use /insights without a date range for this OMP session.";
+  if (command === "/usage" && arg) return "Use /usage for session totals. Account resets are unavailable.";
+  const action = actions.get(command);
+  const ephemeral = command === "/bg";
+  const wrapped = ephemeral || command === "/btw" || command === "/queue" || command === "/steer";
   if (wrapped && !arg) return "Usage: " + command + " <message>";
   if (/^\/[a-z][\w-]*$/i.test(cmd) && !action && !wrapped) return "Unsupported chat command. See /help.";
   const once = !action && db.query<{ model: string }, [string, number, string]>(
@@ -189,11 +197,11 @@ export function session(db: Database, p: Personal, m: Message, raw: string): Ses
     ...base,
     model: once && policy.models.includes(once) ? once : model,
     ...(effort ? { effort } : {}),
-    ...(wrapped ? { prompt: raw.trimStart().slice(cmd.length).trim(), ephemeral: command === "/btw" } : {}),
+    ...(wrapped ? { prompt: raw.trimStart().slice(cmd.length).trim(), ephemeral } : {}),
     generation: row.n,
     speaker: shared ? digest(scope, m.sender).slice(0, 16) : undefined,
     instructions: name ? base.instructions + "\n" + policy.personalities[name] : base.instructions,
-    command: action,
+    command: command === "/btw" ? "btw" : action,
   };
 }
 

@@ -13,6 +13,15 @@ export interface Tool {
   invoke(args: unknown, signal: AbortSignal): Promise<Output[]>;
 }
 
+export interface Steering {
+  send?: (text: string) => Promise<boolean> | undefined;
+}
+
+function question(text: string, speaker?: string) {
+  // OMP expands @file mentions before tool dispatch, even with --no-tools.
+  return prefix + JSON.stringify({ question: 1, text, speaker }).replaceAll("@", "\\u0040");
+}
+
 export async function prompt(
   omp: string,
   plan: ReturnType<typeof launch>,
@@ -21,6 +30,7 @@ export async function prompt(
   signal: AbortSignal,
   command?: Session["command"],
   speaker?: string,
+  steering?: Steering,
 ) {
   signal.throwIfAborted();
   const grouped = process.platform !== "win32";
@@ -92,6 +102,7 @@ export async function prompt(
   let sessionDir: string | undefined;
   let model: { provider: string; modelId: string } | undefined;
   let result: string | undefined;
+  let sideId: string | undefined;
   let grace: ReturnType<typeof setTimeout> | undefined;
   function finish(text: string) {
     // OMP can report a failed session write only on shutdown. Drain stdout until EOF.
@@ -101,6 +112,16 @@ export async function prompt(
     child.stdin.end();
   }
   let phase = "ready";
+  let steer: { id: string; done: (accepted: boolean) => void } | undefined;
+  let sequence = 0;
+  if (steering) steering.send = (input) => {
+    if (lifetime.signal.aborted || phase !== "running" || steer || sequence >= 4) return;
+    const id = "direction-" + ++sequence;
+    const ack = Promise.withResolvers<boolean>();
+    steer = { id, done: ack.resolve };
+    write({ type: "steer", id, message: question(input, speaker) });
+    return ack.promise;
+  };
   const request = (type: string, fields: object = {}) => {
     phase = type;
     write({ type, id: type, ...fields });
@@ -122,6 +143,11 @@ export async function prompt(
           request("negotiate_protocol", { protocolVersion: 2 });
           break;
         case "response": {
+          if (steer && event.id === steer.id && event.command === "steer") {
+            steer.done(event.success === true && phase === "running");
+            steer = undefined;
+            break;
+          }
           if (event.id !== phase || event.command !== phase || event.success !== true)
             throw new Error("RPC command failed");
           const data = event.data as Record<string, unknown> | undefined;
@@ -165,6 +191,13 @@ export async function prompt(
             case "set_thinking_level":
               dispatch();
               break;
+            case "btw": {
+              const record = data?.record as { id?: unknown } | undefined;
+              if (typeof record?.id !== "string" || !record.id) throw new Error("Missing side question");
+              sideId = record.id;
+              phase = "side";
+              break;
+            }
             case "set_host_tools": {
               const names = data?.toolNames;
               if (
@@ -208,10 +241,20 @@ export async function prompt(
               finish("Conversation compressed.");
               break;
             case "get_session_stats": {
-              const total = (data?.tokens as { total?: unknown } | undefined)?.total;
-              if (!Number.isSafeInteger(total) || !Number.isSafeInteger(data?.totalMessages))
-                throw new Error("Invalid usage");
-              finish(String(data!.totalMessages) + " messages · " + String(total) + " tokens");
+              const tokens = data?.tokens as Record<string, unknown> | undefined;
+              const count = (value: unknown) => {
+                if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+                  throw new Error("Invalid usage");
+                return value;
+              };
+              const lines = [count(data?.totalMessages) + " messages · " + count(tokens?.total) + " tokens"];
+              if (command === "insights") lines.push(
+                count(data?.userMessages) + " user · " + count(data?.assistantMessages) + " assistant · " +
+                  count(data?.toolCalls) + " tool calls",
+                count(tokens?.input) + " input · " + count(tokens?.output) + " output",
+                count(tokens?.cacheRead) + " cache read · " + count(tokens?.cacheWrite) + " cache write",
+              );
+              finish(lines.join("\n"));
               break;
             }
             case "get_last_assistant_text":
@@ -220,6 +263,14 @@ export async function prompt(
               finish(data.text);
               break;
           }
+          break;
+        }
+        case "btw_record": {
+          const record = event.record as { id?: unknown; status?: unknown; answer?: unknown } | undefined;
+          if (phase !== "side" || record?.id !== sideId || !record || record.status === "running") break;
+          if (record.status !== "complete" || typeof record.answer !== "string" ||
+              !record.answer.trim() || record.answer.length > 64000) throw new Error("Side question failed");
+          finish(record.answer);
           break;
         }
         case "host_tool_call":
@@ -261,6 +312,8 @@ export async function prompt(
     if (code !== 0) throw new Error("OMP could not settle the session");
     return result;
   } finally {
+    if (steering) delete steering.send;
+    steer?.done(false);
     clearTimeout(grace);
     signal.removeEventListener("abort", interrupt);
     if (result === undefined || child.exitCode === null) interrupt();
@@ -268,12 +321,15 @@ export async function prompt(
   }
 
   function configure() {
-    if (plan.effort && (!command || command === "retry")) request("set_thinking_level", { level: plan.effort });
+    if (plan.effort && (!command || command === "retry" || command === "btw"))
+      request("set_thinking_level", { level: plan.effort });
     else dispatch();
   }
 
   function dispatch() {
-    if (command) request(command === "undo" || command === "retry" ? "get_entries" : command);
+    if (command === "insights") return request("get_session_stats");
+    if (command === "btw") request("btw", { question: question(text, speaker), inject: false });
+    else if (command) request(command === "undo" || command === "retry" ? "get_entries" : command);
     else if (tools.length) request("set_host_tools", {
       tools: tools.map(({ name, description, parameters }) => ({
         name, label: name, description, parameters, loadMode: "essential",
@@ -283,8 +339,6 @@ export async function prompt(
   }
 
   function sendPrompt() {
-    // OMP expands @file mentions before tool dispatch, even with --no-tools.
-    const payload = JSON.stringify({ question: 1, text, speaker }).replaceAll("@", "\\u0040");
-    request("prompt", { message: prefix + payload });
+    request("prompt", { message: question(text, speaker) });
   }
 }

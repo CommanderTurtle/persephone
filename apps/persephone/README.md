@@ -174,6 +174,7 @@ its week.
 | `mcp` | Optional controller **in place of** the desktop: web-use without a VM. `mcp.only` lists MCP servers already registered in OMP's own settings and passes `--only-mcp`, so every other discovered server stays unloaded; their tools arrive as `mcp__<server>_<tool>`, one underscore. That branch replaces `--no-tools`, so it pins the rest itself: `--tools` carries exactly the built-ins in `mcp.tools` and `--no-lsp --no-extensions` go with it, so an unset `mcp.tools` means no built-in at all and nothing from your OMP settings. MCP arrives per server, so an `mcp__` name in `mcp.tools` is refused. `mcp.env` passes non-secret configuration to those children (a local service URL, say); credentials stay in `modelEnv`. |
 
 For animation, put libavif's `avifenc` on the gateway's PATH (Arch: `libavif`).
+Check `animatedDrawings` with `bun run persephone plan` before starting the bot.
 Static PNG needs no encoder. Embed `<animate attributeName="cx" values="12;84;12"
 dur="2s"/>` inside a circle, for example. Use numeric geometry or opacity,
 six-digit hex fill/stroke colors or `animateTransform` (rotate, translate, scale,

@@ -63,6 +63,7 @@ const discord = z.strictObject({
 const model = z.string().regex(/^[a-zA-Z0-9_][a-zA-Z0-9_.:/@+-]{0,250}$/);
 const instruction = z.string().trim().min(1).max(16000);
 const messaging = z.strictObject({
+  busy_input_mode: z.enum(["queue", "steer", "interrupt"]).default("queue"),
   allow_admin_from: z.array(exact).default([]),
   group_allow_admin_from: z.array(exact).default([]),
   user_allowed_commands: z.array(z.string().regex(/^[\w-]+$/)).default([]),

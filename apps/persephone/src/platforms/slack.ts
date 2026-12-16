@@ -184,7 +184,7 @@ function commandText(command: string, raw: string, direct: boolean) {
   const name = value.split(/\s+/, 1)[0]!;
   if (name === "compact") return "/compress" + value.slice(name.length);
   if (known.has(name)) return "/" + value;
-  return direct ? value : "/btw " + value;
+  return direct ? value : "/bg " + value;
 }
 
 function slashThread(payload: Record<string, unknown>) {

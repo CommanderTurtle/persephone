@@ -21,6 +21,14 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (type === "open_session") {
     if (sessionDir !== import.meta.dir || provider !== "example" || modelId !== "tiny") process.exit(7);
     ok({ sessionId, sessionFile: join(sessionDir, mode === "moved" ? "../other" : "current"), cancelled: false });
+  } else if (type === "btw") {
+    const input = JSON.parse(line);
+    if (input.inject !== false || input.question.includes("@")) process.exit(10);
+    const record = { id: "current-side", status: "running" };
+    send({ type: "btw_record", record });
+    ok({ record });
+    send({ type: "btw_record", record: { id: "stale", status: "complete", answer: "stale" } });
+    send({ type: "btw_record", record: { ...record, status: "complete", answer: "side answer" } });
   } else if (type === "get_entries") {
     const user = (id: string) => ({
       id,
@@ -54,7 +62,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       continue;
     }
     if (mode === "dropped") process.exit(0);
+    if (mode === "steer") continue;
     send({ type: "host_tool_call", id: "sample", toolName: tools[0], arguments: { path: "" } });
+  } else if (type === "steer") {
+    if (!message.startsWith("Incoming chat (JSON): ") || message.includes("@") || !message.includes("direction")) process.exit(9);
+    ok();
+    send({ type: "prompt_result", id: "prompt", status: "completed", agentInvoked: true, sessionSettled: true });
   } else if (type === "host_tool_result") {
     if (!result.content[0].text.includes("docs/")) process.exit(2);
     send({
@@ -67,7 +80,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ type: "session_settled" });
   } else if (type === "get_last_assistant_text") ok({ text: "Only the final response" });
   else if (type === "get_session_stats")
-    ok({ sessionId: "never-send", sessionFile: "private", totalMessages: 8, tokens: { total: 125 } });
+    ok({ sessionId: "never-send", sessionFile: "private", totalMessages: 8,
+      userMessages: 3, assistantMessages: 4, toolCalls: 1,
+      tokens: { total: 125, input: 50, output: 60, cacheRead: 10, cacheWrite: 5 } });
   else if (type === "compact") ok({ summary: "private" });
   else ok();
 }

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { HANG_DEADLINE_MS } from "../../gateway/test/test-support.ts";
 import { environment } from "../src/launch.ts";
 import { frames } from "../src/frames.ts";
-import { prompt } from "../src/rpc.ts";
+import { prompt, type Steering } from "../src/rpc.ts";
 import { shelf } from "../src/shelf.ts";
 
 function run(mode: string, signal = AbortSignal.timeout(HANG_DEADLINE_MS)) {
@@ -22,6 +22,32 @@ function run(mode: string, signal = AbortSignal.timeout(HANG_DEADLINE_MS)) {
     signal,
   );
 }
+test("RPC steering has its own acknowledgement and uses the same inert input envelope", async () => {
+  const steering: Steering = {};
+  const stop = AbortSignal.timeout(HANG_DEADLINE_MS);
+  const result = prompt(process.execPath, {
+    cwd: import.meta.dir,
+    env: environment(),
+    args: ["--no-env-file", join(import.meta.dir, "fixture", "omp.ts"), "steer"],
+  }, "first", [], stop, undefined, undefined, steering);
+  let accepted: Promise<boolean> | undefined;
+  while (!stop.aborted && !accepted) {
+    await Bun.sleep(5);
+    accepted = steering.send?.("direction @/not/a/file");
+  }
+  expect(await accepted).toBe(true);
+  expect(await result).toBe("Only the final response");
+  expect(steering.send).toBeUndefined();
+});
+
+test("RPC returns only the matching completed OMP side record without injecting it", async () => {
+  expect(await prompt(process.execPath, {
+    cwd: import.meta.dir,
+    env: environment(),
+    args: ["--no-env-file", join(import.meta.dir, "fixture", "omp.ts"), "btw"],
+  }, "side @mention", [], AbortSignal.timeout(HANG_DEADLINE_MS), "btw")).toBe("side answer");
+});
+
 test("RPC waits for a durable exit and binds only the requested free workspace session", async () => {
   await expect(run("flush-failed")).rejects.toThrow("settle");
   expect(await run("workspace")).toBe("Only the final response");
@@ -84,7 +110,7 @@ test("RPC v2 frame boundaries, ordering and length", async () => {
   await expect(read(pieces.reverse())).rejects.toThrow();
 });
 test("usage and compaction never emit private session metadata or run a model prompt", async () => {
-  for (const command of ["get_session_stats", "compact"] as const) {
+  for (const command of ["get_session_stats", "insights", "compact"] as const) {
     const result = await prompt(
       process.execPath,
       {
@@ -97,7 +123,10 @@ test("usage and compaction never emit private session metadata or run a model pr
       AbortSignal.timeout(HANG_DEADLINE_MS),
       command,
     );
-    expect(result).toBe(command === "compact" ? "Conversation compressed." : "8 messages · 125 tokens");
+    if (command === "insights") {
+      expect(result).toContain("10 cache read");
+      expect(result).not.toMatch(/never-send|private/);
+    } else expect(result).toBe(command === "compact" ? "Conversation compressed." : "8 messages · 125 tokens");
   }
 });
 test("rewind walks the active chain, never sends a stale or other user's turn", async () => {

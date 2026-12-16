@@ -1,4 +1,5 @@
 import type { Run } from "./agent.ts";
+import type { Steering } from "./rpc.ts";
 import { session, visible } from "./sessions.ts";
 import { commandAccess } from "./commands.ts";
 import type { Pairing } from "./pairing.ts";
@@ -29,7 +30,12 @@ function reason(e: unknown) {
 
 export class Gateway {
   private queue: Message[] = [];
-  private active = new Map<Promise<void>, { keys: string[]; cancel: AbortController }>();
+  private active = new Map<Promise<void>, {
+    keys: string[];
+    cancel: AbortController;
+    sender: string;
+    steering: Steering;
+  }>();
   private stop = new AbortController();
   private count = 0;
   constructor(
@@ -43,10 +49,16 @@ export class Gateway {
 
   private keys(m: Message) {
     if (this.p.kind === "discord-public") return [m.sender];
+    if (this.p.kind === "personal" && this.p.messaging && /^\/bg\s+\S/i.test(m.text.trimStart()))
+      return [this.backgroundKey(m)];
     const keys = [conversation(m, this.p)];
     if (this.p.kind === "personal" && this.p.transport.type === "discord" && m.route?.startThread)
       keys.push(conversation({ ...m, thread: m.id }, this.p));
     return keys;
+  }
+
+  private backgroundKey(m: Message) {
+    return JSON.stringify(["background", conversation(m, this.p), m.sender]);
   }
 
   private async note(m: Message, text: string) {
@@ -79,15 +91,17 @@ export class Gateway {
     if (policy && m.text.trim().toLowerCase() === "/stop") {
       if (!this.state.claim(m)) return;
       const key = conversation(m, this.p);
+      const background = this.backgroundKey(m);
       let cancelled = false;
       for (const entry of this.active.values())
-        if (entry.keys.includes(key)) {
+        if (entry.keys.includes(key) || entry.keys.includes(background)) {
           entry.cancel.abort();
           cancelled = true;
         }
       const before = this.queue.length;
       this.queue = this.queue.filter((q) => {
-        if (!this.keys(q).includes(key)) return true;
+        const keys = this.keys(q);
+        if (!keys.includes(key) && !keys.includes(background)) return true;
         if (q.respond) void this.note(q, "Stopped.");
         return false;
       });
@@ -95,6 +109,27 @@ export class Gateway {
     }
     if (this.queue.length >= 64 || this.queue.filter((q) => q.sender === m.sender).length >= 4) return;
     if (!this.state.claim(m)) return;
+    if (policy && this.p.kind === "personal" && (!this.p.gate || !needsGate(this.p, m))) {
+      const text = m.text.trim();
+      const explicit = /^\/steer\s+([\s\S]+)$/i.exec(text);
+      const mode = explicit ? "steer" : text.startsWith("/") ? "queue" : policy.busy_input_mode;
+      if (mode !== "queue" && !m.route?.startThread) {
+        const key = conversation(m, this.p);
+        const running = [...this.active.values()].find((job) =>
+          job.sender === m.sender && job.keys.includes(key) && !job.cancel.signal.aborted && job.steering.send);
+        if (running && mode === "interrupt" && commandAccess(this.p, m).allows("/stop")) {
+          running.cancel.abort();
+        } else if (running && mode === "steer" && commandAccess(this.p, m).allows("/steer")) {
+          const ack = running.steering.send?.(explicit?.[1] ?? text);
+          if (ack) {
+            const accepted = await ack;
+            if (!accepted || explicit || m.respond)
+              await this.note(m, accepted ? "Guidance sent." : "Couldn't confirm guidance. Check the reply before resending.");
+            return true;
+          }
+        }
+      }
+    }
     this.queue.push(m);
     this.pump();
     return true;
@@ -107,17 +142,18 @@ export class Gateway {
       if (index < 0) return;
       const m = this.queue.splice(index, 1)[0]!;
       const cancel = new AbortController();
-      const task = this.turn(m, cancel.signal)
+      const steering: Steering = {};
+      const task = this.turn(m, cancel.signal, steering)
         .catch(() => console.error("Turn failed; not replaying"))
         .finally(() => {
           this.active.delete(task);
           this.pump();
         });
-      this.active.set(task, { keys: this.keys(m), cancel });
+      this.active.set(task, { keys: this.keys(m), cancel, sender: m.sender, steering });
     }
   }
 
-  private async turn(m: Message, cancel: AbortSignal) {
+  private async turn(m: Message, cancel: AbortSignal, steering: Steering) {
     const deadline = AbortSignal.timeout(this.p.timeout * 1000);
     const signal = AbortSignal.any([deadline, cancel, this.stop.signal]);
     let prepared = false;
@@ -181,8 +217,10 @@ export class Gateway {
           : undefined;
       // Backfill is prompt context, not part of the author's current archive entry.
       this.state.record({ ...m, text: original });
-      const result =
-        typeof cfg === "string" ? { text: cfg, media: undefined } : await this.run(m, tone, signal, cfg, effective);
+      const result = typeof cfg === "string"
+        ? { text: cfg, media: undefined }
+        : await this.run(m, tone, signal, cfg, effective,
+            cfg && !cfg.ephemeral && !cfg.command && !m.route?.startThread ? steering : undefined);
       signal.throwIfAborted();
       const text = cfg && typeof cfg !== "string" ? visible(result.text, cfg.silence) : result.text;
       deadline.removeEventListener("abort", expire);

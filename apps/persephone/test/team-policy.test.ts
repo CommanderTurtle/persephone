@@ -90,6 +90,41 @@ test("Jev only receives selected admitted senders; nudges and rejected slash act
   expect(runs[2]).not.toContain("--tools");
 });
 
+test("only the same trusted sender can steer; background work does not lock the current session", async () => {
+  using ctx = setup();
+  const { p, state } = ctx;
+  const sent: string[] = [];
+  const directions: string[] = [];
+  const started: string[] = [];
+  const release = Promise.withResolvers<void>();
+  p.messaging!.busy_input_mode = "steer";
+  p.messaging!.group_allow_from = ["12", "34", "56"];
+  p.messaging!.group_allow_admin_from = ["12", "34", "56"];
+  const gateway = new Gateway(p, { async listen() {}, async send(_, text) { sent.push(text); } }, state,
+    async (message, _, _signal, cfg, _user, steering) => {
+      started.push((cfg?.ephemeral ? "bg:" : "") + (cfg?.prompt ?? message.text));
+      if (message.id === "1") {
+        steering!.send = async (value) => { directions.push(value); return true; };
+        await release.promise;
+      }
+      return { text: "done" };
+    });
+  const send = (id: string, text: string, sender = "12") =>
+    gateway.receive({ ...m, id, text, sender, thread: "7" });
+  await send("1", "start");
+  await send("2", "/steer turn left");
+  await send("3", "now right");
+  await send("4", "/steer another", "56");
+  await send("5", "/queue last");
+  await send("6", "/bg unrelated");
+  expect(started).toEqual(["start", "bg:unrelated"]);
+  release.resolve();
+  await gateway.idle();
+  expect(started).toEqual(["start", "bg:unrelated", "another", "last"]);
+  expect(directions).toEqual(["turn left", "now right"]);
+  expect(sent).toContain("Guidance sent.");
+});
+
 test("named resets, find, per-turn model, ephemeral questions and effort are conversation-local", () => {
   using ctx = setup();
   const { p, state } = ctx;
@@ -99,7 +134,7 @@ test("named resets, find, per-turn model, ephemeral questions and effort are con
   expect(run("/reasoning high")).toContain("high");
   expect(run("/usage")).toMatchObject({command: "get_session_stats"});
   expect(run("/queue a\nb")).toMatchObject({prompt: "a\nb", effort: "high", model: "test/next"});
-  expect(run("/btw side")).toMatchObject({ephemeral: true, prompt: "side", model: "test/base"});
+  expect(run("/btw side")).toMatchObject({command: "btw", prompt: "side", model: "test/base"});
   expect(run("/new")).toContain("2");
   expect(run("/resume find gar")).toContain("Garden");
   expect(run("/reasoning")).toContain("inherit");

@@ -6,7 +6,7 @@ import { type Agent, type Personal } from "./config.ts";
 import { draw } from "./draw.ts";
 import { launch } from "./launch.ts";
 import type { Media, Message, Transport } from "./platform.ts";
-import { prompt, type Tool } from "./rpc.ts";
+import { prompt, type Steering, type Tool } from "./rpc.ts";
 import { shelf } from "./shelf.ts";
 import type { Session } from "./sessions.ts";
 import type { State } from "./state.ts";
@@ -18,10 +18,11 @@ export type Run = (
   signal: AbortSignal,
   session?: Session,
   personal?: Personal,
+  steering?: Steering,
 ) => Promise<{ text: string; media?: Media }>;
 
 export function agent(omp: string, p: Agent, state: State, transport: Transport): Run {
-  return async (m, tone, signal, session, personal) => {
+  return async (m, tone, signal, session, personal, steering) => {
     const vm = p.kind === "discord-public" && p.computer ? new Desktop(p.computer, signal) : undefined;
     const media: Media = { cards: [], images: new Map() };
     const tools: Tool[] = [];
@@ -59,6 +60,7 @@ export function agent(omp: string, p: Agent, state: State, transport: Transport)
         signal,
         session?.command,
         p.kind === "discord-public" ? m.author : session?.speaker,
+        steering,
       );
       return { text, media };
     } finally {

@@ -47,7 +47,7 @@ Use [Socket Mode](https://hermesagent.com/docs/user-guide/messaging/slack) with
 as `!status` after addressing the bot. Native channel slash replies use
 `chat.postEphemeral` only. They target the supplied thread when present;
 otherwise type a command as a text reply in that thread. Free-form channel
-`/hermes` questions run as `/btw`; commands like `/queue` and `/title`
+`/hermes` questions run as `/bg`; commands like `/queue` and `/title`
 still affect the shared session. Use `dm_top_level_threads_as_sessions: false` if
 top-level DM commands and messages should share a conversation.
 

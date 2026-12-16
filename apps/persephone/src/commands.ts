@@ -9,6 +9,7 @@ export const controls: [string, string, string?][] = [
   ["reset", "Start a fresh conversation"],
   ["stop", "Stop this conversation's pending work"],
   ["usage", "Show session usage"],
+  ["insights", "Show message, tool and token counts for this session"],
   ["compress", "Compact the conversation"],
   ["undo", "Rewind your last turn, not external actions"],
   ["retry", "Retry your last chat turn"],
@@ -18,6 +19,8 @@ export const controls: [string, string, string?][] = [
   ["personality", "Show or change the personality", "Name or none"],
   ["reasoning", "Set the reasoning effort", "none, minimal, low, medium, high, xhigh, max or reset"],
   ["queue", "Queue a prompt for this conversation", "Prompt"],
+  ["steer", "Guide your running turn, or queue a follow-up", "Guidance"],
+  ["bg", "Run a separate background task", "Prompt"],
   ["btw", "Ask a separate question without changing the conversation", "Question"],
 ];
 
@@ -34,5 +37,5 @@ export function commandAccess(p: Personal, m: Message) {
       return allowed.includes("reset") || allowed.includes("new");
     return allowed.includes(key.slice(1));
   }
-  return { admin, allows };
+  return { tier: !admins.length ? "unrestricted" : admin ? "admin" : "user", allows };
 }

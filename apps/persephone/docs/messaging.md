@@ -143,10 +143,12 @@ No timer resets conversations. OMP owns its history and context compression.
 | `/title [name]`, `/resume [name or number]` | Name or find a session here. Lists the 20 most recently selected; `full` or `search words` lists up to 100. |
 | `/model [provider:model]` | Choose from `models`; `default` or `reset` restores the channel choice. With an explicit base model, `--once` selects only your next prompt in this process. |
 | `/reasoning [level]` | OMP effort: none, minimal, low, medium, high, xhigh, max, persistent, auto or reset. Doesn't display private reasoning. |
-| `/queue message`, `/btw question` | Queue a normal turn, or ask without loading or saving this conversation. Both respect profile tool access. |
+| `/queue message`, `/steer guidance` | Queue a normal turn, or guide your own running turn. A steer that can't start queues instead. |
+| `/btw question` | Ask OMP a contextual side question. OMP saves a side record without injecting it into the main conversation. |
+| `/bg prompt` | Run separately without reading or saving the conversation. Uses the same permissions and concurrency budget. |
 | `/personality [name]` | Append a configured personality. `none` removes it. |
 | `/stop` | Cancel active and queued work for this chat, without a timeout cooldown. |
-| `/usage`, `/compress` | OMP session counts and OMP context compression. |
+| `/usage`, `/insights`, `/compress` | OMP session totals, a breakdown of messages, tool calls, tokens and cache usage for this session only, or context compression. |
 | `/undo`, `/retry` | Rewind the current speaker's last turn on the active branch. Never reverses external effects. Retry is disabled with host tools or a classifier. |
 
 Use text commands, not commands targeting an interactive OMP terminal. Channel
@@ -155,6 +157,14 @@ settings resolve by thread ID, then parent channel. `channel_overrides` accepts
 replaces the persona; `channel_prompts` adds guidance. Only a standalone silence
 marker such as `NO_REPLY` or `[SILENT]` is suppressed with `allow_silence: true`. Otherwise it becomes a
 notice. Channels use installed OMP provider names.
+
+`busy_input_mode` defaults to `queue`. Use `steer` to guide a running turn
+with regular text, or `interrupt` to stop it and run the new prompt. Both
+require the corresponding command permission and the original sender.
+Messages requiring classification always queue for their own decision.
+Explicit `/queue` bypasses neither the sender nor the classifier checks.
+One background lane per sender per conversation permits parallel work if the
+profile has capacity. `/stop` also cancels your background lane in this chat.
 
 ## Team controls
 

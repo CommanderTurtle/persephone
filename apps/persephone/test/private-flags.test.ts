@@ -243,7 +243,7 @@ test("Slack routes authorized threaded follow-ups, respects direct/channel filte
     expect(posted[1]).not.toHaveProperty("reply_broadcast");
     expect(posted[2]).toMatchObject({ channel: "C5", thread_ts: "4.2" });
     expect(seen[0]?.text).toBe("/status");
-    expect(seen[2]?.text).toBe("/btw why?");
+    expect(seen[2]?.text).toBe("/bg why?");
     expect(seen.find((m) => m.id === "1.2")?.text).toBe("/status");
     await client.send(seen[0]!, "commands", withDeadline());
     expect(posted).toHaveLength(3);
