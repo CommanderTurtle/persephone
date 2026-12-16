@@ -23,7 +23,6 @@ export async function prompt(
   speaker?: string,
 ) {
   signal.throwIfAborted();
-  signal.throwIfAborted();
   const grouped = process.platform !== "win32";
   const child = spawn(omp, plan.args, {
     cwd: plan.cwd,

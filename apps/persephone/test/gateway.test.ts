@@ -267,6 +267,52 @@ test("a controller profile keeps MCP and holds no built-in it did not name, with
     expect(config.safeParse({ profiles: [{ ...raw, ...bad }] }).success).toBe(false);
 });
 
+test("live archive and catch-up respect the public room, sender and rejection boundaries", async () => {
+  using t = temp();
+  const profile = config.parse({ profiles: [{
+    ...raw, allow: ["a"], discord: { ...raw.discord, messageContent: true },
+  }] }).profiles[0] as Public;
+  const state = new State(t.path, profile);
+  const stop = new AbortController();
+  let calls = 0;
+  const post = { ...msg, addressed: false, author: "osmar", text: "camofox" };
+  const gateway = new Gateway(profile, {
+    async send() {},
+    async listen(receive, _, observe) {
+      observe!({ ...post, id: "2", room: "other" });
+      observe!({ ...post, id: "3", sender: "b" });
+      observe!({ ...post, id: "4", guild: "unknown" });
+      observe!(post);
+      await receive({ ...msg, id: "5", text: "declined" });
+      await gateway.idle();
+      stop.abort();
+    },
+  }, state, async () => { throw new Error("Unexpected turn"); }, async () => { calls++; return null; });
+  await gateway.listen(stop.signal);
+  expect(calls).toBe(1);
+  const after = new State(t.path, profile);
+  const at = Date.now() - 100;
+  const done = new AbortController();
+  await new Gateway(profile, {
+    async send() {},
+    async history() {
+      return { rows: [
+        { id: "5", sender: "a", at, author: "osmar", body: "declined" },
+        { id: "6", sender: "b", at, author: "other", body: "private" },
+        { id: "7", sender: "a", at, author: "osmar", body: "offline" },
+      ] };
+    },
+    async listen() { done.abort(); },
+  }, after, async () => ({ text: "" })).listen(done.signal);
+  const check = new State(t.path, profile);
+  try {
+    expect(check.history(msg).map((r) => r.body)).toEqual(["camofox", "offline"]);
+    expect(check.history({ ...msg, room: "other" })).toEqual([]);
+  } finally {
+    check.close();
+  }
+});
+
 test("a restart files the backlog the log missed, once, and a dead backlog read still serves", async () => {
   using t = temp();
   const state = new State(t.path, pub);

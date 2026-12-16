@@ -140,7 +140,11 @@ export class Gateway {
       const gated = !personal || needsGate(personal, m);
       const decision = gated ? await this.gate(this.p.gate, m.text, secret, signal) : "";
       signal.throwIfAborted();
-      if (decision === null) return m.respond ? this.note(m, "This request was declined.") : undefined;
+      if (decision === null) {
+        // Keep a declined prompt out of a future restart's backlog, without saving its text.
+        if (this.state.log) this.state.logged(m.thread ?? m.room, m.id, Date.now());
+        return m.respond ? this.note(m, "This request was declined.") : undefined;
+      }
       const nudge = typeof decision !== "string" && !!personal;
       const tone = typeof decision === "string" ? decision : decision.nudge;
       const effective = personal && {
@@ -232,9 +236,13 @@ export class Gateway {
         if (!batch) break;
         const { rows } = batch;
         let fresh = 0;
-        for (const row of rows)
+        let eligible = 0;
+        for (const row of rows) {
+          if (this.p.allow && (!row.sender || !this.p.allow.includes(row.sender))) continue;
+          eligible++;
           if (row.at > horizon && this.state.file(room, row.id, row.at, row.author, row.body)) fresh++;
-        if (!batch.before || batch.before === before || (rows.length && !fresh) ||
+        }
+        if (!batch.before || batch.before === before || (eligible && !fresh) ||
             rows.some((row) => row.at <= horizon)) break;
         before = batch.before;
       }
@@ -256,7 +264,13 @@ export class Gateway {
     try {
       scope.throwIfAborted();
       await this.catchUp(scope);
-      await this.io.listen(this.receive, scope);
+      const observe = this.p.kind === "discord-public" && this.p.discord.messageContent && this.state.log
+        ? (m: Message) => {
+            if (scope.aborted || m.direct || m.addressed || !admitted(this.p, { ...m, addressed: true })) return;
+            if (!this.state.blocked(m)) this.state.record(m);
+          }
+        : undefined;
+      await this.io.listen(this.receive, scope, observe);
 
       if (!signal.aborted) throw new Error("Unexpected connector stop");
     } finally {

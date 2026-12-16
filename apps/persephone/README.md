@@ -123,7 +123,7 @@ bun run persephone serve discord lounge
 ```
 
 Grant View Channel and Send Messages, plus Read Message History for referenced
-replies and for `discord.historyBackfill`. Add Send Messages in Threads for threads, Add Reactions for timeouts
+replies, archive catch-up and `discord.historyBackfill`. Add Send Messages in Threads for threads, Add Reactions for timeouts
 and `_react` (without that grant every reaction, the timeout 🐢 included, is skipped silently, so
 the bot only looks unresponsive), Embed Links for cards and Attach Files for drawings. No moderation
 or member-list permissions. Message Content is off by default. Turn on that intent
@@ -151,7 +151,11 @@ true), and both are replaced by ❌ or ✅ on the way out, so a slow turn is nev
 thread and one file per UTC day under `agent.<id>/archive/`, each entry a
 `### <time> · <author> · <message id>` header over the text. That directory is the
 reserved `discord` shelf root. All three shelf tools see only the current channel
-or thread and skip expired messages, even before pruning. Only claimed
+or thread and skip expired messages, even before pruning. With Message Content
+enabled, this includes ordinary human posts in configured rooms as they arrive,
+without triggering replies or classification. The profile's sender allowlist
+applies both live and during catch-up. A declined turn leaves only an ID
+claim to keep the same post out of catch-up. Only claimed
 `(room, id)` pairs go in SQLite, so starting after
 downtime reads each room's recent backlog from Discord once and files what is missing
 without duplicating anything; a room whose backlog cannot be read just leaves the log
@@ -228,7 +232,7 @@ Never put personal accounts, tokens, host files or your normal desktop there.
   start a fresh conversation. Personal transcripts aren't governed by the
   public history TTL. Public and board turns use `--no-session`.
 - Memory is opt-in and scoped to one channel or thread. Anyone authorized there
-  can retrieve other participants' accepted messages, and the log is plaintext
+  can retrieve other participants' retained messages, and the log is plaintext
   under the profile's 0700 state directory: a state backup carries the channel
   text. Remove `memoryDays` and restart to stop keeping it, and delete the
   profile's `archive/` directory to clear what is there. Expired days are

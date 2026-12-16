@@ -306,7 +306,7 @@ export function discord(
     );
   }
   return {
-    async listen(receive, signal) {
+    async listen(receive, signal, observe) {
       signal.throwIfAborted();
       const client = new Client({
         intents: [
@@ -347,8 +347,12 @@ export function discord(
       }
       async function accept(msg: DiscordMessage) {
         const m = inbound(msg, client.user?.id ?? "", options);
-        if (!m || !m.text || m.text.length > 24000 || (m.direct && !direct) || (!m.direct && !m.addressed))
+        if (!m || !m.text || m.text.length > 24000 || (m.direct && !direct)) return;
+        if (!m.direct && !m.addressed) {
+          if (observe && options.messageContent && !signal.aborted && !msg.author.bot && !msg.webhookId &&
+              (msg.type === MessageType.Default || msg.type === MessageType.Reply)) observe(m);
           return;
+        }
         if (msg.author.bot || msg.webhookId) {
           const now = performance.now();
           const times = (botTraffic.get(msg.channelId) ?? []).filter((t) => now - t < 300000);
@@ -423,7 +427,7 @@ export function discord(
         0,
       ).catch(() => undefined);
       if (!Array.isArray(rows)) return undefined;
-      const out: { id: string; at: number; author: string; body: string }[] = [];
+      const out = [];
       for (const row of rows) {
         const item = record(row);
         const who = record(item.author);
@@ -432,8 +436,11 @@ export function discord(
         if (item.type !== MessageType.Default && item.type !== MessageType.Reply) continue;
         const at = Date.parse(String(item.timestamp));
         const author = typeof who.username === "string" ? who.username.slice(0, 128) : "";
-        if (!author || !Number.isFinite(at) || typeof item.content !== "string") continue;
-        out.push({ id: String(item.id), at, author, body: historyText(item, item.content).slice(0, 24000) });
+        if (!author || !Number.isFinite(at) || typeof item.content !== "string" || !item.content.trim()) continue;
+        out.push({
+          id: String(item.id), at, author, body: historyText(item, item.content).slice(0, 24000),
+          ...(typeof who.id === "string" ? { sender: who.id } : {}),
+        });
       }
       const cursor = record(rows.at(-1)).id;
       return rows.length === 100 && typeof cursor === "string" && /^\d{1,20}$/.test(cursor)

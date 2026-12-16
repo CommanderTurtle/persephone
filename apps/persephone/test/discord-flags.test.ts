@@ -49,6 +49,29 @@ function stub(flags: object = {}, response?: (url: URL, init: RequestInit) => Re
   return { options, io, calls };
 }
 
+test("message content can feed the public shelf without triggering an agent turn", async () => {
+  const stop = new AbortController();
+  const io = discord({ tokenEnv: "CHAT_TOKEN", messageContent: true }, () => token, false);
+  const login = spyOn(Client.prototype, "login").mockImplementation(async function (this: Client) {
+    Object.defineProperty(this, "user", { value: { id: "42" }, configurable: true });
+    this.emit(Events.MessageCreate, event("yesterday's camofox build", thread));
+    this.emit(Events.MessageCreate, event("automated", { webhookId: "9" }));
+    this.emit(Events.MessageCreate, event("<@42> hi"));
+    stop.abort();
+    return token;
+  });
+  const turns: string[] = [];
+  const filed: Message[] = [];
+  try {
+    await io.listen(async (m) => { turns.push(m.text); }, stop.signal, (m) => filed.push(m));
+  } finally {
+    login.mockRestore();
+  }
+  expect(turns).toEqual(["hi"]);
+  expect(filed).toHaveLength(1);
+  expect(filed[0]).toMatchObject({ thread: "30", author: "test", text: "yesterday's camofox build" });
+});
+
 test("archive resolves handles and paginates past bots using the original cursor", async () => {
   const rows = Array.from({ length: 100 }, (_, i) => ({
     id: String(900 - i), type: MessageType.Default, timestamp: new Date().toISOString(),

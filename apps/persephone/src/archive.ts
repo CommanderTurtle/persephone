@@ -11,21 +11,30 @@ const header = /^### (\d{4}-\d{2}-\d{2}T[0-9:.]+Z) · ([^·\n]{0,128}) · ([0-9a
 const cap = 2 * 1024 * 1024;
 const limit = 250;
 
-export function messages(files: Map<string, () => string>, count: number, query = "", author = "") {
-  const rows: Entry[] = [];
+type Page = () => Iterable<{ raw: string; at: number; author: string; start: number }>;
+
+export function markdown(page: Page) {
+  let text = "";
+  for (const block of page()) text += block.raw;
+  return text;
+}
+
+// A backfill appends older posts after newer ones. Sort one day, never the entire archive.
+export function* messages(files: Map<string, Page>, count: number, query = "", author = "") {
   const needle = query.toLowerCase();
   const who = author.replace(/^@/, "").toLowerCase();
   for (const load of files.values()) {
-    for (const block of load().split(/(?=^### )/mu)) {
-      const end = block.indexOf("\n");
-      const hit = header.exec(block.slice(0, end));
-      if (!hit || !hit[2]!.toLowerCase().includes(who)) continue;
-      const body = block.slice(end + 1).replace(/\n+$/u, "").replaceAll(/^\\### /gmu, "### ");
-      if (body.toLowerCase().includes(needle)) rows.push({ at: Date.parse(hit[1]!), author: hit[2]!, body });
+    const rows: Entry[] = [];
+    for (const entry of load()) {
+      if (who && !entry.author.toLowerCase().includes(who)) continue;
+      const body = entry.raw.slice(entry.start).replace(/\n\n$/u, "").replaceAll(/^\\### /gmu, "### ");
+      if (!needle || body.toLowerCase().includes(needle))
+        rows.push({ at: entry.at, author: entry.author, body });
     }
-    if (rows.length >= count) break;
+    yield rows.sort((a, b) => b.at - a.at).slice(0, count);
+    count -= rows.length;
+    if (count <= 0) return;
   }
-  return rows.sort((a, b) => b.at - a.at).slice(0, count);
 }
 
 /**
@@ -49,7 +58,7 @@ export class Log {
     const file = join(here, new Date(at).toISOString().slice(0, 10) + ".md");
     const stat = lstatSync(file, { throwIfNoEntry: false });
     // A full or unexpected day drops the entry rather than growing without bound.
-    if (stat && (!stat.isFile() || stat.isSymbolicLink() || stat.size >= cap)) return undefined;
+    if (stat && (!stat.isFile() || stat.nlink !== 1 || stat.size >= cap)) return undefined;
     return file;
   }
 
@@ -75,7 +84,7 @@ export class Log {
   files(room: string, now = Date.now()) {
     const horizon = now - this.days * day;
     const here = join(this.dir, room);
-    const files = new Map<string, () => string>();
+    const files = new Map<string, Page>();
     if (!this.days || !name.test(room)) return files;
     try {
       if (!lstatSync(here).isDirectory()) return files;
@@ -83,18 +92,20 @@ export class Log {
       for (const file of readdirSync(here).filter((n) => date.test(n)).sort().reverse()) {
         if (file.slice(0, 10) < first) break;
         const path = join(here, file);
-        files.set(file, () => {
+        files.set(file, function* () {
           try {
             const stat = lstatSync(path);
-            if (!lstatSync(here).isDirectory() || !stat.isFile() || stat.size > cap + 100_000) return "";
-            return readFileSync(path, "utf8").split(/(?=^### )/mu).filter((block) => {
-              const hit = header.exec(block.split("\n", 1)[0]!);
-              if (!hit || !hit[1]!.startsWith(file.slice(0, 10))) return false;
+            if (!lstatSync(here).isDirectory() || !stat.isFile() || stat.nlink !== 1 || stat.size > cap + 100_000) return;
+            for (const raw of readFileSync(path, "utf8").split(/(?=^### )/mu)) {
+              const end = raw.indexOf("\n");
+              if (end < 0) continue;
+              const hit = header.exec(raw.slice(0, end));
+              if (!hit || !hit[1]!.startsWith(file.slice(0, 10))) continue;
               const at = Date.parse(hit[1]!);
-              return at >= horizon && at <= now;
-            }).join("");
+              if (at >= horizon && at <= now) yield { raw, at, author: hit[2]!, start: end + 1 };
+            }
           } catch {
-            return "";
+            return;
           }
         });
       }
@@ -105,7 +116,7 @@ export class Log {
   }
 
   read(room: string, now = Date.now()): Entry[] {
-    return messages(this.files(room, now), limit);
+    return [...messages(this.files(room, now), limit)].flat();
   }
 
   /** Housekeeping only: an unreadable room or directory is skipped, never fatal to a live connector. */

@@ -20,7 +20,7 @@ export interface Message {
 }
 export type Receive = (message: Message) => Promise<void | boolean>;
 export interface Transport {
-  listen(receive: Receive, signal: AbortSignal): Promise<void>;
+  listen(receive: Receive, signal: AbortSignal, observe?: (m: Message) => void): Promise<void>;
   prepare?(message: Message, signal: AbortSignal): Promise<Message>;
   finish?(message: Message, ok: boolean, signal: AbortSignal): Promise<void>;
   sendHome?(
@@ -46,6 +46,7 @@ export interface HistoryPage {
 
 /** One archived channel message, already narrowed to what a public log keeps. */
 export interface Archived {
+  sender?: string;
   id: string;
   at: number;
   author: string;

@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 import { spawn } from "node:child_process";
 import { z } from "zod";
 import { environment } from "./launch.ts";
-import { messages, type Log } from "./archive.ts";
+import { markdown, messages, type Log } from "./archive.ts";
 import { tool, words } from "./tool.ts";
 
 export interface Entry {
@@ -135,11 +135,11 @@ export function shelf(roots: Record<string, string>, history?: { log: Log; room:
     if (!room || !history) throw new Error("No archive");
     const dir = "discord/" + room;
     const files = history.log.files(room);
-    if (key === "discord" || key === dir) return { dir, room, files, single: false };
+    if (key === "discord" || key === dir) return { dir, room, files };
     const file = key.slice(dir.length + 1);
     const read = files.get(file);
     if (!key.startsWith(dir + "/") || !read) throw new Error("Unknown archive path");
-    return { dir, room, files: new Map([[file, read]]), single: true };
+    return { dir, room, files: new Map([[file, read]]), single: read };
   }
   const archived = (key: string) => key === "discord" || key.startsWith("discord/");
   if (!names.length) return [];
@@ -156,7 +156,7 @@ export function shelf(roots: Record<string, string>, history?: { log: Log; room:
         if (!key || key === ".") lines = names.map((n) => n + "/");
         else if (archived(key)) {
           const { files, room, single } = archive(key);
-          lines = single ? files.values().next().value!().split("\n") :
+          lines = single ? markdown(single).split("\n") :
             key === "discord" ? [room + "/"] : [...files.keys()];
         } else {
           const item = await locate(roots, key);
@@ -197,7 +197,8 @@ export function shelf(roots: Record<string, string>, history?: { log: Log; room:
             const { dir, files } = archive(name);
             for (const [file, load] of files) {
               budget.throwIfAborted();
-              await search(dir + "/" + file, load(), pattern, ignore_case, budget, hits);
+              const text = markdown(load);
+              if (text) await search(dir + "/" + file, text, pattern, ignore_case, budget, hits);
               if (hits.length >= 60) break;
             }
           } else await search(name, await locate(roots, name), pattern, ignore_case, budget, hits);
@@ -220,13 +221,17 @@ export function shelf(roots: Record<string, string>, history?: { log: Log; room:
           path: path.optional(),
           limit: z.int().min(1).max(30).optional(),
         }),
-        ({ query = "", author = "", path = "discord", limit = 10 }) => {
+        async ({ query = "", author = "", path = "discord", limit = 10 }, signal) => {
           const matches = messages(archive(path.replace(/\/$/, "")).files, limit, query, author);
           let body = "";
-          for (const e of matches) {
-            const message = new Date(e.at).toISOString() + " · " + e.author + "\n" + e.body + "\n\n";
-            if (body.length + message.length > 48000) break;
-            body += message;
+          for (const day of matches) {
+            for (const e of day) {
+              const message = new Date(e.at).toISOString() + " · " + e.author + "\n" + e.body + "\n\n";
+              if (body.length + message.length > 48000) return words(body);
+              body += message;
+            }
+            await Bun.sleep(0);
+            signal.throwIfAborted();
           }
           return words(body);
         },
