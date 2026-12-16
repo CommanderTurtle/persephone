@@ -3,6 +3,7 @@ import { join, relative } from "node:path";
 import { spawn } from "node:child_process";
 import { z } from "zod";
 import { environment } from "./launch.ts";
+import { messages, type Log } from "./archive.ts";
 import { tool, words } from "./tool.ts";
 
 export interface Entry {
@@ -124,11 +125,23 @@ async function search(
   }
 }
 
-export function shelf(roots: Record<string, string>, history?: () => Entry[]) {
+export function shelf(roots: Record<string, string>, history?: { log: Log; room: string }) {
   // The channel log answers last, so a common word is answered from the docs roots before the log can
   // fill the hit budget, which is how the observed public bot behaves as well.
   const names = Object.keys(roots).filter((n) => n !== "discord");
-  if (roots.discord) names.push("discord");
+  if (history) names.push("discord");
+  function archive(key: string) {
+    const room = history?.room;
+    if (!room || !history) throw new Error("No archive");
+    const dir = "discord/" + room;
+    const files = history.log.files(room);
+    if (key === "discord" || key === dir) return { dir, room, files, single: false };
+    const file = key.slice(dir.length + 1);
+    const read = files.get(file);
+    if (!key.startsWith(dir + "/") || !read) throw new Error("Unknown archive path");
+    return { dir, room, files: new Map([[file, read]]), single: true };
+  }
+  const archived = (key: string) => key === "discord" || key.startsWith("discord/");
   if (!names.length) return [];
   const tools = [
     tool(
@@ -141,7 +154,11 @@ export function shelf(roots: Record<string, string>, history?: () => Entry[]) {
         const key = path.replace(/\/$/, "");
         let lines: string[];
         if (!key || key === ".") lines = names.map((n) => n + "/");
-        else {
+        else if (archived(key)) {
+          const { files, room, single } = archive(key);
+          lines = single ? files.values().next().value!().split("\n") :
+            key === "discord" ? [room + "/"] : [...files.keys()];
+        } else {
           const item = await locate(roots, key);
           lines = await read(item.file, item.directory);
         }
@@ -176,7 +193,14 @@ export function shelf(roots: Record<string, string>, history?: () => Entry[]) {
         const budget = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
         const hits: string[] = [];
         for (const name of !path || path === "." ? names : [path.replace(/\/$/, "")]) {
-          await search(name, await locate(roots, name), pattern, ignore_case, budget, hits);
+          if (archived(name)) {
+            const { dir, files } = archive(name);
+            for (const [file, load] of files) {
+              budget.throwIfAborted();
+              await search(dir + "/" + file, load(), pattern, ignore_case, budget, hits);
+              if (hits.length >= 60) break;
+            }
+          } else await search(name, await locate(roots, name), pattern, ignore_case, budget, hits);
           if (hits.length >= 60) break;
         }
         if (hits.length >= 60) hits.push("… match limit reached; narrow the pattern or path");
@@ -193,17 +217,11 @@ export function shelf(roots: Record<string, string>, history?: () => Entry[]) {
         z.strictObject({
           query: z.string().max(500).optional(),
           author: z.string().max(128).optional(),
-          path: z.enum(["discord"]).optional(),
+          path: path.optional(),
           limit: z.int().min(1).max(30).optional(),
         }),
-        ({ query = "", author = "", limit = 10 }) => {
-          const matches = history()
-            .filter(
-              (e) =>
-                e.body.toLowerCase().includes(query.toLowerCase()) &&
-                e.author.toLowerCase().includes(author.toLowerCase()),
-            )
-            .slice(0, limit);
+        ({ query = "", author = "", path = "discord", limit = 10 }) => {
+          const matches = messages(archive(path.replace(/\/$/, "")).files, limit, query, author);
           let body = "";
           for (const e of matches) {
             const message = new Date(e.at).toISOString() + " · " + e.author + "\n" + e.body + "\n\n";

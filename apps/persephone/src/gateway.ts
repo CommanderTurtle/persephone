@@ -157,7 +157,8 @@ export class Gateway {
         this.p.kind === "personal" && this.p.messaging
           ? session(this.state.db, this.p, m, original)
           : undefined;
-      this.state.record(m);
+      // Backfill is prompt context, not part of the author's current archive entry.
+      this.state.record({ ...m, text: original });
       const result =
         typeof cfg === "string" ? { text: cfg, media: undefined } : await this.run(m, tone, signal, cfg);
       signal.throwIfAborted();
@@ -209,14 +210,15 @@ export class Gateway {
     for (const room of this.p.rooms) {
       let before: string | undefined;
       for (let page = 0; page < 5 && !signal.aborted; page++) {
-        const rows = await this.io.history(room, before, signal).catch(() => undefined);
-        if (!rows?.length) break;
+        const batch = await this.io.history(room, before, signal).catch(() => undefined);
+        if (!batch) break;
+        const { rows } = batch;
         let fresh = 0;
         for (const row of rows)
           if (row.at > horizon && this.state.file(room, row.id, row.at, row.author, row.body)) fresh++;
-        const oldest = rows.at(-1)?.at ?? 0;
-        before = rows.at(-1)?.id;
-        if (!fresh || rows.length < 100 || oldest <= horizon) break;
+        if (!batch.before || batch.before === before || (rows.length && !fresh) ||
+            rows.some((row) => row.at <= horizon)) break;
+        before = batch.before;
       }
     }
   }

@@ -23,6 +23,13 @@ function event(content: string, extra: object = {}): ClientEvents["messageCreate
 const thread = { channelId: "30", channel: { isThread: () => true, parentId: "20", joined: true } };
 const signal = new AbortController().signal;
 const token = "synthetic-discord-test";
+test("user mentions resolve from message metadata, not role names or guesses", () => {
+  const users = new Collection([["99", { id: "99", username: "osmar" }]]);
+  const msg = event("<@42> Did <@99> build it? <@!99> <@&99> <@88>", { mentions: { users } });
+  expect(inbound(msg, "42")).toMatchObject({
+    text: "Did @osmar build it? @osmar <@&99> <@88>", sender: "51", addressed: true,
+  });
+});
 function stub(flags: object = {}, response?: (url: URL, init: RequestInit) => Response) {
   const calls: { path: string; method?: string | undefined; json: Record<string, unknown> }[] = [];
   const options = discordSettings({ typing_indicator: false, ...flags }, {});
@@ -41,6 +48,18 @@ function stub(flags: object = {}, response?: (url: URL, init: RequestInit) => Re
   );
   return { options, io, calls };
 }
+
+test("archive resolves handles and paginates past bots using the original cursor", async () => {
+  const rows = Array.from({ length: 100 }, (_, i) => ({
+    id: String(900 - i), type: MessageType.Default, timestamp: new Date().toISOString(),
+    author: { username: "question", bot: i !== 0 }, content: "ask <@99>",
+    mentions: [{ id: "99", username: "osmar" }],
+  }));
+  const { io } = stub({}, () => Response.json(rows));
+  expect(await io.history!("15555", undefined, signal)).toMatchObject({
+    before: "801", rows: [{ author: "question", body: "ask @osmar" }],
+  });
+});
 
 test("Discord flags use Hermes defaults only in the new syntax, honor explicit false and reject unknowns", () => {
   const defaults = discordSettings({}, {});

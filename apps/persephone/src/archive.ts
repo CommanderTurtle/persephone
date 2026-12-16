@@ -11,6 +11,23 @@ const header = /^### (\d{4}-\d{2}-\d{2}T[0-9:.]+Z) · ([^·\n]{0,128}) · ([0-9a
 const cap = 2 * 1024 * 1024;
 const limit = 250;
 
+export function messages(files: Map<string, () => string>, count: number, query = "", author = "") {
+  const rows: Entry[] = [];
+  const needle = query.toLowerCase();
+  const who = author.replace(/^@/, "").toLowerCase();
+  for (const load of files.values()) {
+    for (const block of load().split(/(?=^### )/mu)) {
+      const end = block.indexOf("\n");
+      const hit = header.exec(block.slice(0, end));
+      if (!hit || !hit[2]!.toLowerCase().includes(who)) continue;
+      const body = block.slice(end + 1).replace(/\n+$/u, "").replaceAll(/^\\### /gmu, "### ");
+      if (body.toLowerCase().includes(needle)) rows.push({ at: Date.parse(hit[1]!), author: hit[2]!, body });
+    }
+    if (rows.length >= count) break;
+  }
+  return rows.sort((a, b) => b.at - a.at).slice(0, count);
+}
+
 /**
  * The channel log as Markdown: one directory per room, one file per UTC day, newest day first when
  * read back. Dated files are the cheapest bound a model can act on, and `rg` reads them like any
@@ -45,7 +62,7 @@ export class Log {
       const file = this.path(room, at);
       if (!file) return false;
       const stamp = new Date(at).toISOString();
-      if (!Archive.test(id) || !author || author.includes("·")) return false;
+      if (!Archive.test(id) || !author || /[·\r\n]/.test(author)) return false;
       const text = body.slice(0, 24_000).replaceAll(/^### /gmu, "\\### ");
       appendFileSync(file, "### " + stamp + " · " + author.slice(0, 128) + " · " + id + "\n" + text + "\n\n");
       return true;
@@ -54,48 +71,41 @@ export class Log {
     }
   }
 
-  /** Newest stamp first, at most 250 messages, inside the retention window; empty on any read error. */
-  read(room: string, now = Date.now()): Entry[] {
-    const here = name.test(room) ? join(this.dir, room) : "";
-    const stat = here ? lstatSync(here, { throwIfNoEntry: false }) : undefined;
-    if (!stat || !stat.isDirectory() || stat.isSymbolicLink()) return [];
+  /** Expose only the requesting conversation, including on the partial first day. */
+  files(room: string, now = Date.now()) {
+    const horizon = now - this.days * day;
+    const here = join(this.dir, room);
+    const files = new Map<string, () => string>();
+    if (!this.days || !name.test(room)) return files;
     try {
-      return this.newest(here, now);
+      if (!lstatSync(here).isDirectory()) return files;
+      const first = new Date(horizon).toISOString().slice(0, 10);
+      for (const file of readdirSync(here).filter((n) => date.test(n)).sort().reverse()) {
+        if (file.slice(0, 10) < first) break;
+        const path = join(here, file);
+        files.set(file, () => {
+          try {
+            const stat = lstatSync(path);
+            if (!lstatSync(here).isDirectory() || !stat.isFile() || stat.size > cap + 100_000) return "";
+            return readFileSync(path, "utf8").split(/(?=^### )/mu).filter((block) => {
+              const hit = header.exec(block.split("\n", 1)[0]!);
+              if (!hit || !hit[1]!.startsWith(file.slice(0, 10))) return false;
+              const at = Date.parse(hit[1]!);
+              return at >= horizon && at <= now;
+            }).join("");
+          } catch {
+            return "";
+          }
+        });
+      }
     } catch {
-      return [];
+      // Missing rooms and unreadable logs are empty shelves.
     }
+    return files;
   }
 
-  private newest(here: string, now: number): Entry[] {
-    const horizon = now - this.days * day;
-    const rows: Entry[] = [];
-    for (const file of readdirSync(here).filter((n) => date.test(n)).sort().reverse()) {
-      if (file.slice(0, 10) < new Date(horizon).toISOString().slice(0, 10)) break;
-      const source = lstatSync(join(here, file));
-      if (!source.isFile() || source.isSymbolicLink()) continue;
-      const blocks: Entry[] = [];
-      let at = 0;
-      let author = "";
-      let body: string[] = [];
-      const push = () => {
-        if (author) blocks.push({ at, author, body: body.join("\n").replace(/\n+$/u, "") });
-        body = [];
-      };
-      for (const line of readFileSync(join(here, file), "utf8").slice(0, cap).split("\n")) {
-        const hit = header.exec(line);
-        if (hit) {
-          push();
-          at = Date.parse(hit[1]!);
-          author = hit[2]!;
-        } else if (author) body.push(line.startsWith("\\###") ? line.slice(1) : line);
-      }
-      push();
-      // A day file holds entries in arrival order; ordering by stamp keeps recall newest first even
-      // when a clock or a catch-up wrote them out of order.
-      for (const e of blocks) if (e.at >= horizon) rows.push(e);
-      if (rows.length >= limit) break;
-    }
-    return rows.sort((a, b) => b.at - a.at).slice(0, limit);
+  read(room: string, now = Date.now()): Entry[] {
+    return messages(this.files(room, now), limit);
   }
 
   /** Housekeeping only: an unreadable room or directory is skipped, never fatal to a live connector. */

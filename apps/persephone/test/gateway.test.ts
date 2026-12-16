@@ -287,7 +287,7 @@ test("a restart files the backlog the log missed, once, and a dead backlog read 
     async send() {},
     async history(_room, before) {
       asked.push(before);
-      return asked.length === 1 ? page : behind;
+      return asked.length === 1 ? { rows: page, before: "401" } : { rows: behind };
     },
   };
   const g = new Gateway(pub, io, state, async () => ({ text: "no" }));
@@ -318,7 +318,7 @@ test("a restart files the backlog the log missed, once, and a dead backlog read 
       async send() {},
       async history(_room, cursor) {
         second.push(cursor);
-        return page;
+        return { rows: page, before: "401" };
       },
     },
     again,

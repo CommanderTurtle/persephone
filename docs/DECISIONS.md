@@ -2901,3 +2901,7 @@ restart after downtime fills the gap without filing anything twice. Channel text
 so a backup of the state directory carries it, and a day that fills drops its tail rather than
 growing the week, which matches the partial archives the observed bot reports of itself. SQLite
 keeps only ids, mutes, receipts and counters, so it stays bounded by retention either way.
+
+**Room scope:** A turn receives a virtual view of its current room or thread, not the archive
+directory. All three tools filter expired blocks before returning text. The paging cursor tracks
+Discord's raw page even when bots and non-text posts are omitted. Reply backfill is prompt-only.

@@ -35,7 +35,13 @@ export interface Transport {
    * Up to 100 human messages in one room, newest first, older than `before` (unset: start at the
    * newest). Only a public archive asks, so a connector without a backlog read returns undefined.
    */
-  history?(room: string, before: string | undefined, signal: AbortSignal): Promise<Archived[] | undefined>;
+  history?(room: string, before: string | undefined, signal: AbortSignal): Promise<HistoryPage | undefined>;
+}
+
+export interface HistoryPage {
+  rows: Archived[];
+  /** Pagination belongs to the unfiltered transport page, not the accepted human entries. */
+  before?: string;
 }
 
 /** One archived channel message, already narrowed to what a public log keeps. */

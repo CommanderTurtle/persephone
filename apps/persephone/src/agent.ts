@@ -28,9 +28,7 @@ export function agent(omp: string, p: Agent, state: State, transport: Transport)
     if (p.kind === "discord-public") {
       // discord is granted, not configured: the profile's own log, and last in search order.
       const log = p.memoryDays ? state.log : undefined;
-      tools.push(
-        ...shelf(log ? { ...p.shelves, discord: log.dir } : p.shelves, log ? () => state.history(m) : undefined),
-      );
+      tools.push(...shelf(p.shelves, log ? { log, room: m.thread ?? m.room } : undefined));
 
       if (vm) tools.push(computer(vm, media));
       if (p.cards) tools.push(card(media));
@@ -59,7 +57,7 @@ export function agent(omp: string, p: Agent, state: State, transport: Transport)
         tools,
         signal,
         session?.command,
-        session?.speaker,
+        p.kind === "discord-public" ? m.author : session?.speaker,
       );
       return { text, media };
     } finally {

@@ -132,7 +132,9 @@ in Discord and set `"messageContent": true` inside `discord` (personal:
 an explicit mention. A role ping (`<@&id>`) is not one of those: only a member mention
 (`<@id>`) or a reply addresses the bot, so a role that shares the bot's name is a dead
 entry in Discord's picker. Text from bots and webhooks is ignored. Output doesn't
-ping users or roles. A thread uses its parent's room grant but has its own history.
+ping users or roles. The bot sees the sender's username and resolves user mentions to
+`@username` from Discord's message metadata, without a member lookup. A thread uses
+its parent's room grant but has its own history.
 
 `discord.historyBackfill` (off by default) reads up to `discord.historyBackfillLimit`
 messages ahead of the trigger from Discord itself and prepends them as context. Only
@@ -148,8 +150,9 @@ true), and both are replaced by ❌ or ✅ on the way out, so a slow turn is nev
 `memoryDays` (default 0) files the channel log as Markdown: one directory per channel or
 thread and one file per UTC day under `agent.<id>/archive/`, each entry a
 `### <time> · <author> · <message id>` header over the text. That directory is the
-reserved `discord` shelf root, so `_read`, `_search` and `_recall` see exactly what you
-see in an editor. Only claimed `(room, id)` pairs go in SQLite, so starting after
+reserved `discord` shelf root. All three shelf tools see only the current channel
+or thread and skip expired messages, even before pruning. Only claimed
+`(room, id)` pairs go in SQLite, so starting after
 downtime reads each room's recent backlog from Discord once and files what is missing
 without duplicating anything; a room whose backlog cannot be read just leaves the log
 partial. Bots, webhooks and embed-only messages are not filed, replies are filed under
@@ -159,7 +162,7 @@ its week.
 | Tool | When exposed and what it sees |
 | --- | --- |
 | `_read`, `_search` | Configured roots and/or room history. Empty path lists roots. Read up to 500 numbered lines, negative offsets from end. Rust regex via `rg` (5 s, 60 hits, 10 per file). Up to 4 MiB per source file. `_search` walks the configured roots in config order and `discord` last, so a common word is answered from docs before the channel log can fill the 60-hit budget. |
-| `_recall` | Only with `memoryDays` (default 0). Literal case-insensitive query and author substring, up to 30 hits from the latest 250 messages of the current channel or thread, newest first. Dates and other rooms are read with `_read` and `_search` on the `discord` root. Nothing is injected into the prompt: the model has to look, which is what keeps a loud channel cheap. |
+| `_recall` | Only with `memoryDays`. Literal case-insensitive query and author substring (with or without @). Search retained messages newest first, 10 results by default, up to 30. Use `discord`, the room path, or a dated file listed by `_read`. |
 | `_react` | Default on, turn off with `reactions: false`. Three Unicode reactions on the triggering question (1). Timeout notification is independent. |
 | `_card` | `cards: true`. Up to two Discord Components V2 cards with text, separators, HTTPS galleries and link buttons. Links and media may contact third parties. |
 | `_draw` | `drawings: true`. Basic self-contained SVG geometry/text with viewBox, no references or CSS. Render a preview PNG in a short-lived process. Same filename replaces a draft. Post up to three on completion. |

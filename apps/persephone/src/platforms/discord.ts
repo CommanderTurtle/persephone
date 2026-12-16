@@ -14,6 +14,21 @@ import type { Message, Secret, Transport } from "../platform.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { record, type Requester } from "./private.ts";
 
+// Resolve only Discord's own mention metadata. Never fetch members or trust a nickname for routing.
+function named(text: string, mentions: Iterable<unknown>) {
+  const users = new Map<string, string>();
+  for (const entry of mentions) {
+    const { id, username } = record(entry);
+    if (typeof id === "string" && typeof username === "string" && /^[\w.]{1,32}$/.test(username))
+      users.set(id, username);
+  }
+  return text.replace(/<@!?(\d{1,20})>/g, (raw, id) => users.has(id) ? "@" + users.get(id) : raw);
+}
+
+function historyText(item: Record<string, unknown>, text: string) {
+  return named(text, Array.isArray(item.mentions) ? item.mentions : []);
+}
+
 export function inbound(msg: DiscordMessage, bot: string, options?: PersonalDiscord): Message | undefined {
   if (msg.system || !bot || msg.author.id === bot) return;
   const thread = msg.channel.isThread();
@@ -65,7 +80,7 @@ export function inbound(msg: DiscordMessage, bot: string, options?: PersonalDisc
     author: msg.author.username,
     direct: !msg.guildId,
     addressed: !!(mentioned || free || joined || options?.requireMention === false),
-    text: msg.content.replace(mention, " ").trim(),
+    text: named(msg.content.replace(mention, " ").trim(), msg.mentions.users?.values() ?? []),
     ...(msg.guildId ? { guild: msg.guildId } : {}),
     ...(thread ? { thread: msg.channelId } : {}),
     ...(roleGranted ? { roleGranted: true } : {}),
@@ -209,7 +224,7 @@ export function discord(
           undefined,
           0,
         );
-        await sleep(12000, undefined, { signal: scope, ref: false });
+        await sleep(8000, undefined, { signal: scope, ref: false });
       }
     }
     void pulse().catch(() => {});
@@ -255,7 +270,7 @@ export function discord(
       if (author.id !== m.sender || item.webhook_id || author.bot || item.channel_id !== channel) continue;
       if (item.type !== MessageType.Default && item.type !== MessageType.Reply) continue;
       if (typeof item.content !== "string" || !item.content.trim()) continue;
-      const text = item.content.replace(mention, " ").trim();
+      const text = historyText(item, item.content.replace(mention, " ").trim());
       if (text.startsWith("/") || text.length + 1 > space) break;
       space -= text.length + 1;
       if (text) recent.push(text);
@@ -418,9 +433,12 @@ export function discord(
         const at = Date.parse(String(item.timestamp));
         const author = typeof who.username === "string" ? who.username.slice(0, 128) : "";
         if (!author || !Number.isFinite(at) || typeof item.content !== "string") continue;
-        out.push({ id: String(item.id), at, author, body: item.content.slice(0, 24000) });
+        out.push({ id: String(item.id), at, author, body: historyText(item, item.content).slice(0, 24000) });
       }
-      return out;
+      const cursor = record(rows.at(-1)).id;
+      return rows.length === 100 && typeof cursor === "string" && /^\d{1,20}$/.test(cursor)
+        ? { rows: out, before: cursor }
+        : { rows: out };
     },
 
     async publish(m, media, signal) {

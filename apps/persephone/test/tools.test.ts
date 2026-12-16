@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { realpath } from "node:fs/promises";
 import { shelf } from "../src/shelf.ts";
+import { Log } from "../src/archive.ts";
 import { card, emoji } from "../src/card.ts";
 import { draw } from "../src/draw.ts";
 import type { Media } from "../src/platform.ts";
@@ -21,8 +22,14 @@ test("virtual shelf: no outside, hidden or linked paths; numbered paging, litera
     const room = "1528919988843446392";
     const log = join(dir, "log");
     mkdirSync(join(log, room), { recursive: true });
-    writeFileSync(join(log, room, "1970-01-01.md"), "### 1970-01-01T00:00:00.010Z · a · 12\nliteral .* (abc)\n\n");
-    const tools = shelf({ omp: root, discord: log }, () => [{ author: "a", at: 10, body: "literal .* (abc)" }]);
+    const archive = new Log(log, 2);
+    const now = Date.now();
+    const date = new Date(now - 1000).toISOString().slice(0, 10) + ".md";
+    archive.write(room, now - 1000, "osmar", "12", "literal .* (abc)");
+    for (let i = 0; i < 260; i++) archive.write(room, now - i, "other", String(100 + i), "later");
+    archive.write("thread", now, "osmar", "13", "not-visible");
+    archive.write(room, now - 172801000, "osmar", "14", "not-visible");
+    const tools = shelf({ omp: root }, { log: archive, room });
     const run = async (name: string, v: unknown) =>
       JSON.stringify(await tools.find((t) => t.name === name)!.invoke(v, signal));
     for (const path of [
@@ -37,9 +44,14 @@ test("virtual shelf: no outside, hidden or linked paths; numbered paging, litera
       await expect(run("_read", { path })).rejects.toThrow();
     expect(await run("_read", { path: "omp/hello.md", offset: -1 })).toContain("17| fin");
     expect(await run("_read", { path: "discord" })).toContain(room + "/");
-    expect(await run("_read", { path: "discord/" + room })).toContain("1970-01-01.md");
-    expect(await run("_read", { path: "discord/" + room + "/1970-01-01.md" })).toContain("literal");
-    expect(await run("_search", { pattern: "literal" })).toContain("discord/" + room + "/1970-01-01.md:");
+    const file = "discord/" + room + "/" + date;
+    expect(await run("_read", { path: "discord/" + room })).toContain(date);
+    expect(await run("_read", { path: file })).toContain("literal");
+    expect(await run("_search", { pattern: "literal" })).toContain(file + ":");
+    expect(await run("_search", { pattern: "not-visible" })).not.toContain("not-visible");
+    expect(await run("_recall", { path: file, author: "@Osmar" })).toContain("literal");
+    for (const name of ["_read", "_recall", "_search"])
+      await expect(run(name, { path: "discord/thread", ...(name === "_search" ? { pattern: "." } : {}) })).rejects.toThrow();
     expect(await run("_recall", { path: "discord", query: "literal" })).toContain("literal");
     await expect(run("_recall", { path: "omp", query: "literal" })).rejects.toThrow();
     expect(await run("_recall", { query: ".*" })).toContain("literal");
