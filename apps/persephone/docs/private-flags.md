@@ -42,10 +42,13 @@ use simple, bounded expressions and single quotes in YAML.
 
 Use [Socket Mode](https://hermesagent.com/docs/user-guide/messaging/slack) with
 `SLACK_APP_TOKEN` and `SLACK_BOT_TOKEN`. Subscribe to the corresponding
-`message.*` and `app_mention` events. DMs work without a mention. Only direct
-bot chats accept native slash commands; the socket acknowledges other slash
-invocations without reposting them publicly. For a specific thread, type a
-command as a text reply there. Use `dm_top_level_threads_as_sessions: false` if
+`message.*` and `app_mention` events. DMs work without a mention. Register
+`/hermes` or individual commands in Slack, or use a known text shortcut such
+as `!status` after addressing the bot. Native channel slash replies use
+`chat.postEphemeral` only. They target the supplied thread when present;
+otherwise type a command as a text reply in that thread. Free-form channel
+`/hermes` questions run as `/btw`; commands like `/queue` and `/title`
+still affect the shared session. Use `dm_top_level_threads_as_sessions: false` if
 top-level DM commands and messages should share a conversation.
 
 | Key | Default | Behavior |
@@ -57,7 +60,7 @@ top-level DM commands and messages should share a conversation.
 | `thread_followup_silence` | false | Permit a silent result on an unaddressed channel-thread follow-up. |
 | `allow_bots`, `api_human_users` | none, [] | Bot posts: `none`, `mentions`, `all`. Explicit human user-token exceptions use user IDs. Avoid reciprocal bot loops. |
 | `reply_in_thread`, `dm_top_level_threads_as_sessions` | true | Create channel threads and separate top-level DM sessions. Existing thread replies stay in their thread. |
-| `reply_to_mode`, `reply_broadcast` | first, false | Thread the first, all or no (`off`) chunks of a new reply. Broadcast only the first channel chunk when opted in. |
+| `reply_to_mode`, `reply_broadcast` | first, false | `first` and `all` keep every chunk in the same thread. `off` skips creating a new thread. Broadcast only the first channel chunk when opted in. |
 | `reactions`, `reaction_triggers` | true, disabled | Progress reactions for mentions/DMs. Subscribe to `reaction_added` / `reaction_removed`; true accepts all emoji on bot posts, a list permits specific names on any post. |
 | `typing_indicator`, `typing_status_text` | true, is thinking... | Working status with `assistant:write`. |
 | `assistant_thread_titles`, `suggested_prompts` | true, [] | On the first admitted DM message set a title and up to four `{title, message}` suggestions; also accepts `{title, prompts}`. |
@@ -78,7 +81,8 @@ HTTP daemon mode. Set `SIGNAL_ACCOUNT` and `SIGNAL_HTTP_URL` or use the YAML
 keys above. The default URL is `http://127.0.0.1:8080`. Authorize E.164 numbers or
 Signal UUIDs. Groups are off until listed in `group_allowed_users`; `"*"`
 enables every group for authorized senders. `require_mention` defaults to
-false and recognizes the account's number or a native mention. `ignore_stories`,
+false and recognizes the account's number or a native mention. Set
+`account_uuid` or `SIGNAL_ACCOUNT_UUID` for UUID-only mentions. `ignore_stories`,
 `typing_indicator` and `reactions` default to true. Note to Self is supported;
 recent outbound timestamps are retained in memory to suppress sync echoes.
 Use an E.164 number, UUID or `group:<groupId>` for home delivery.
@@ -100,6 +104,7 @@ incoming port needs exposing. To poll locally, set `inbound: poll`;
 and `typing_indicator` default to true and require a connected Private API
 helper. Home delivery takes an exact iMessage chat GUID or a matching direct
 phone/email address in the first 100 chats; never a group-membership guess.
+Replies use plain paragraphs and keep Markdown link targets as bare URLs.
 
 Signal and BlueBubbles accept `reply_to_mode: first` (default), `all` or
 `off` for quotes. BlueBubbles quotes need the Private API. All three transports

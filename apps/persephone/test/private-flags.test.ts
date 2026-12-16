@@ -78,7 +78,7 @@ test("Slack routes authorized threaded follow-ups, respects direct/channel filte
   const events = [
     { text: "hello" },
     { text: "HELLO ASSISTANT" },
-    { text: "<@UBOT> hi", bot_id: "B" },
+    { text: "<@UBOT> !status", bot_id: "B" },
     { text: "not tagged", channel: "C2" },
     { text: "<@UBOT> ignored", channel: "C3" },
     { text: "<@U4> ignored", channel: "C2" },
@@ -86,6 +86,7 @@ test("Slack routes authorized threaded follow-ups, respects direct/channel filte
     { text: "external", channel: "D1", channel_type: "im", team: "TOTHER" },
   ];
   const posted: Record<string, unknown>[] = [];
+  const ephemeral: Record<string, unknown>[] = [];
   const seen: Message[] = [];
   const server = Bun.serve({
     hostname,
@@ -95,7 +96,7 @@ test("Slack routes authorized threaded follow-ups, respects direct/channel filte
     },
     websocket: {
       open(ws) {
-        for (const channel_id of ["C5", "D1"])
+        for (const channel_id of ["C5", "D1", "C3", "G7"])
           ws.send(
             JSON.stringify({
               type: "slash_commands",
@@ -104,8 +105,9 @@ test("Slack routes authorized threaded follow-ups, respects direct/channel filte
                 team_id: "T",
                 channel_id,
                 user_id: "U1",
-                command: "/help",
-                text: "",
+                command: "/hermes",
+                text: channel_id === "G7" ? "why?" : "status",
+                container: channel_id === "C5" ? { thread_ts: "1.2" } : {},
                 response_url: "SYNTHETIC_PRIVATE_ROUTE",
               },
             }),
@@ -169,6 +171,7 @@ test("Slack routes authorized threaded follow-ups, respects direct/channel filte
       if (url.pathname.endsWith("/apps.connections.open"))
         return Response.json({ ok: true, url: "wss://wss.slack.com/test" });
       if (url.pathname.endsWith("/chat.postMessage")) posted.push(JSON.parse(String(init.body)));
+      if (url.pathname.endsWith("/chat.postEphemeral")) ephemeral.push(JSON.parse(String(init.body)));
       return Response.json({ ok: true });
     },
     () => new WebSocket("ws://127.0.0.1:" + server.port),
@@ -214,7 +217,9 @@ test("Slack routes authorized threaded follow-ups, respects direct/channel filte
       AbortSignal.any([stop.signal, withDeadline()]),
     );
     expect(seen.map((m) => [m.id, m.addressed, m.thread])).toEqual([
+      ["slash:commandC5", true, "1.2"],
       ["slash:commandD1", true, undefined],
+      ["slash:commandG7", true, undefined],
       ["1.0", false, "1.0"],
       ["1.1", true, "1.1"],
       ["1.2", true, "1.2"],
@@ -234,10 +239,16 @@ test("Slack routes authorized threaded follow-ups, respects direct/channel filte
     expect(seen.at(-2)?.text).toBe("reaction:add:thumbsup");
     expect((posted[0]!.blocks as { type: string }[]).map((b) => b.type)).toEqual(["header", "table"]);
     expect(posted[0]).not.toHaveProperty("unfurl_links");
-    expect(posted[1]).not.toHaveProperty("thread_ts");
+    expect(posted[1]).toHaveProperty("thread_ts", "0.1");
     expect(posted[1]).not.toHaveProperty("reply_broadcast");
     expect(posted[2]).toMatchObject({ channel: "C5", thread_ts: "4.2" });
+    expect(seen[0]?.text).toBe("/status");
+    expect(seen[2]?.text).toBe("/btw why?");
+    expect(seen.find((m) => m.id === "1.2")?.text).toBe("/status");
     await client.send(seen[0]!, "commands", withDeadline());
+    expect(posted).toHaveLength(3);
+    expect(ephemeral).toEqual([{ channel: "C5", user: "U1", thread_ts: "1.2", text: "commands", parse: "none" }]);
+    await client.send(seen[1]!, "commands", withDeadline());
     expect(posted[3]).not.toHaveProperty("thread_ts");
     expect(JSON.stringify(seen)).not.toContain("SYNTHETIC_PRIVATE_ROUTE");
   } finally {
@@ -384,7 +395,7 @@ test("BlueBubbles authenticates registered callbacks, gates mentions and scopes 
     ]);
     expect(actions).toEqual([]);
     const m = await client.prepare!(messages[1]!, scope);
-    await client.send(m, "first\n\nsecond", scope);
+    await client.send(m, "**first**\n\n[second](https://example.org)", scope);
     await client.finish!(m, true, scope);
     expect(actions.sort()).toEqual([
       "DELETE chat/" + room + "/typing",
@@ -397,7 +408,7 @@ test("BlueBubbles authenticates registered callbacks, gates mentions and scopes 
       selectedMessageGuid: "M1",
       message: "first",
     });
-    expect(sends[1]).toMatchObject({ message: "second" });
+    expect(sends[1]).toMatchObject({ message: "second https://example.org" });
   } finally {
     stop.abort();
     await listener;
@@ -434,6 +445,11 @@ test("Signal separates group authorization, alias mentions, self-notes and outbo
         group(1, "@" + account + " not mine", "other"),
         group(2, "quiet"),
         group(3, "@" + account + " please"),
+        group(4, "@" + account + "7"),
+        { sourceNumber: peer, dataMessage: {
+          timestamp: 5, message: "\uFFFC ask \uFFFC @" + account + "7", groupInfo,
+          mentions: [{ number: account, start: 0 }, { number: peer, start: 6 }],
+        } },
         note(19, account, "uncertain"),
         note(20),
         note(21, peer),
@@ -469,6 +485,8 @@ test("Signal separates group authorization, alias mentions, self-notes and outbo
     expect(messages.map((m) => [m.text, m.addressed])).toEqual([
       ["quiet", false],
       ["please", true],
+      ["@" + account + "7", false],
+      ["ask \uFFFC @" + account + "7", true],
       ["note", false],
     ]);
     expect(messages.at(-1)?.id).toBe(account + ":22");

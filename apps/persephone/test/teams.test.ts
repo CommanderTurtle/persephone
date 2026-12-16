@@ -385,6 +385,18 @@ test("Teams retries a rejected threaded group reply once, never an ambiguous fai
   expect(busy.calls.some((c) => c.url === groupEndpoint)).toBe(false);
 });
 
+test("Teams can send an admitted typing activity without treating it as a message", async () => {
+  await using env = await setup({}, teamsSettings({ typing_indicator: true }, teamsEnv));
+  await env.post(group);
+  const source = env.messages[0]!;
+  await env.transport.prepare!(source, AbortSignal.timeout(HANG_DEADLINE_MS));
+  expect(env.calls.at(-1)?.url).toBe(groupEndpoint);
+  const body = JSON.parse(String(env.calls.at(-1)?.init.body));
+  expect(body.type).toBe("typing");
+  expect(body).not.toHaveProperty("text");
+  expect(body).not.toHaveProperty("replyToId");
+});
+
 test("Teams home is local-only CLI routing; it cannot override the signed activity destination", async () => {
   const home = "https://smba.trafficmanager.net/emea/";
   await using env = await setup({}, teamsSettings({ service_url: home, reply_to_mode: "off" }, teamsEnv));

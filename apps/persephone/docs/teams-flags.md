@@ -26,6 +26,7 @@ to `/api/messages`, never the health check or the collaboration gateway.
 | `allowed_users`, `allow_all_users` | `TEAMS_ALLOWED_USERS`, `TEAMS_ALLOW_ALL_USERS` | Prefer explicit IDs. Do not enable broad access to a host-capable agent. |
 | `allowed_channels` | `TEAMS_ALLOWED_CHANNELS` | Optional exact group or channel IDs, case-sensitive. This does not grant users access. |
 | `require_mention` | `TEAMS_REQUIRE_MENTION` | Defaults to false for this YAML block. A nonempty environment value overrides YAML. |
+| `typing_indicator` | `TEAMS_TYPING_INDICATOR` | Optional. Send a best-effort typing activity after admission, using the validated incoming conversation. |
 | `reply_to_mode` | — | `first` (default), `all` or `off` for threaded chunks. Group chats rejecting a threaded send with HTTP 400 get one flat attempt. |
 | `home_channel` | `TEAMS_HOME_CHANNEL` | Optional fixed Bot Framework conversation ID for CLI delivery. No automatic scheduler. |
 | `service_url` | `TEAMS_SERVICE_URL` | Home delivery only; defaults to `https://smba.trafficmanager.net/teams/`. Replies always follow the validated inbound service URL. |

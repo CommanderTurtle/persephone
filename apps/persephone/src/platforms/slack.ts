@@ -1,5 +1,6 @@
 import type { Factory, Message, Receive } from "../platform.ts";
-import { mentions, replyChunk, slackFlags } from "./private-settings.ts";
+import { controls } from "../commands.ts";
+import { mentions, slackFlags } from "./private-settings.ts";
 import { credential, identifier, listen, only, post, record, type Requester } from "./private.ts";
 
 type Flags = ReturnType<typeof slackFlags.parse>;
@@ -156,11 +157,12 @@ function incoming(payload: unknown, user: string, team: string, routing?: Routin
     .replaceAll("&gt;", ">")
     .replaceAll("&amp;", "&");
   if (!text) return;
+  const bang = flags && text.match(/^!([\w-]+)(?=\s|$)/)?.[1];
   return {
     id: ts,
     room,
     sender,
-    text,
+    text: bang && known.has(bang) ? "/" + text.slice(1) : text,
     guild: team,
     direct,
     addressed,
@@ -170,6 +172,29 @@ function incoming(payload: unknown, user: string, team: string, routing?: Routin
       ? { route: { allowSilence: "1" } }
       : {}),
   };
+}
+
+const known = new Set([...controls.map(([name]) => name), "commands"]);
+
+function commandText(command: string, raw: string, direct: boolean) {
+  const value = raw.trim();
+  if (command !== "/hermes") return (command + " " + value).trimEnd();
+  if (!value) return "/help";
+  if (value.startsWith("/")) return value;
+  const name = value.split(/\s+/, 1)[0]!;
+  if (name === "compact") return "/compress" + value.slice(name.length);
+  if (known.has(name)) return "/" + value;
+  return direct ? value : "/btw " + value;
+}
+
+function slashThread(payload: Record<string, unknown>) {
+  const sources = [payload, record(payload.message), record(payload.container)];
+  for (const key of ["thread_ts", "message_ts"]) {
+    for (const source of sources) {
+      const ts = source[key];
+      if (typeof ts === "string" && /^\d{1,16}\.\d{1,9}$/.test(ts)) return ts;
+    }
+  }
 }
 
 function session(
@@ -221,14 +246,15 @@ function session(
         if (!identifier(envelope_id)) return;
         // Acknowledge even unsupported events, before dispatching any model work.
         socket.send(JSON.stringify({ envelope_id }));
-        if (routing && envelope.type === "slash_commands" && !routing.flags.disable_dms) {
+        if (routing && envelope.type === "slash_commands") {
           const payload = record(envelope.payload);
           const { channel_id: room, user_id: sender, command, text } = payload;
           // A slash invocation isn't public. Never turn it into a channel post or retain response_url.
           if (
             payload.team_id === team &&
             identifier(room) &&
-            /^D[A-Z0-9]+$/.test(room) &&
+            /^[DCG][A-Z0-9]+$/.test(room) &&
+            !(room.startsWith("D") && routing.flags.disable_dms) &&
             identifier(sender) &&
             sender !== user &&
             !routing.flags.ignored_channels.includes(room) &&
@@ -236,13 +262,16 @@ function session(
             /^\/[a-z][\w-]*$/.test(command) &&
             typeof text === "string"
           ) {
+            const direct = room.startsWith("D");
+            const thread = slashThread(payload);
             void receive({
               id: "slash:" + envelope_id,
               room,
               sender,
               guild: team,
-              text: (command + " " + text).trim(),
-              direct: true,
+              text: commandText(command, text, direct),
+              direct,
+              ...(thread ? { thread } : {}),
               addressed: true,
             }).catch(finish);
           }
@@ -396,12 +425,22 @@ export function slackClient(request: Requester, connect: (url: string) => WebSoc
         await send(id, threadId, text, signal);
       },
       async send(message, text, signal) {
+        if (message.id.startsWith("slash:") && !message.direct) {
+          await call("chat.postEphemeral", bot, {
+            channel: message.room,
+            user: message.sender,
+            thread_ts: message.thread,
+            text: text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
+            parse: "none",
+          }, signal);
+          return;
+        }
         const existing = message.thread !== message.id ? message.thread : undefined;
         const thread =
           existing ??
           (flags?.reply_in_thread &&
           !message.id.startsWith("slash:") &&
-          replyChunk(flags.reply_to_mode, message.chunkIndex)
+          flags.reply_to_mode !== "off"
             ? message.id
             : undefined);
         const reply = await send(

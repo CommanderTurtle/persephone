@@ -14,6 +14,29 @@ import {
 } from "./private.ts";
 
 const chat = /^(?:iMessage|any);[-+];[^;]+$/;
+
+function plainMessage(text: string) {
+  const block = (s: string) => s.trimEnd() + "\n\n";
+  const cell = (s: string) => s + "\t";
+  const link = (label: string, url: string) =>
+    label && label !== url ? label + " " + url : url || label;
+  const value = Bun.markdown.render(text, {
+    heading: block,
+    paragraph: block,
+    code: block,
+    list: block,
+    listItem: (s, m) => (m.ordered ? (m.start ?? 1) + m.index + ". " : "• ") + s.trimEnd() + "\n",
+    hr: () => "—\n\n",
+    table: block,
+    tr: (s) => s.trimEnd() + "\n",
+    th: cell,
+    td: cell,
+    link: (s, m) => link(s, m.href),
+    image: (s, m) => link(s, m.src),
+  }).trim();
+  return value && value.length <= 4000 ? value : text;
+}
+
 function incoming(row: Record<string, unknown>, mention: string, patterns?: RegExp[]): Message | undefined {
   if (
     row.isFromMe !== false ||
@@ -190,7 +213,7 @@ export const bluebubbles: Factory = (options, secret) => {
     }
   }
   async function send(room: string, text: string, signal: AbortSignal, reply?: string) {
-    const parts = flags ? text.trim().split(/\n\s*\n/) : [text];
+    const parts = flags ? plainMessage(text).trim().split(/\n\s*\n/) : [text];
     for (const part of parts) {
       const result = await api(
         "message/text",

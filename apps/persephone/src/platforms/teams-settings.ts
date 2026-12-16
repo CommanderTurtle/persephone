@@ -29,6 +29,7 @@ const options = z.strictObject({
   requireMention: z.boolean().default(true),
   replyToMode: z.enum(["off", "first", "all"]).default("all"),
   textFormat: z.enum(["plain", "markdown"]).default("plain"),
+  typingIndicator: z.boolean().optional(),
 });
 
 export function teamsOptions(input: Options) {
@@ -43,7 +44,7 @@ function mentionFlag(input: unknown): boolean {
     if (/^(true|yes|1|on)$/i.test(String(input).trim())) return true;
     if (/^(false|no|0|off)$/i.test(String(input).trim())) return false;
   }
-  throw new Error("Invalid Teams require_mention");
+  throw new Error("Invalid Teams boolean");
 }
 
 const reference = /^\$\{([A-Z_][A-Z_0-9]{0,127})\}$/;
@@ -57,6 +58,7 @@ export function teamsSettings(fields: Options, env: Record<string, string | unde
     "host",
     "service_url",
     "require_mention",
+    "typing_indicator",
     "reply_to_mode",
   ]);
   const resolve = (value: unknown) => {
@@ -70,7 +72,9 @@ export function teamsSettings(fields: Options, env: Record<string, string | unde
   const port = resolve(fields.port ?? env.TEAMS_PORT);
   const host = resolve(fields.host ?? env.TEAMS_HOST);
   const reply = fields.reply_to_mode;
+  const typing = env.TEAMS_TYPING_INDICATOR?.trim() || resolve(fields.typing_indicator);
   return teamsOptions({
+    ...(typing !== undefined ? { typingIndicator: mentionFlag(typing) } : {}),
     appId: resolve(fields.client_id ?? env.TEAMS_CLIENT_ID),
     tenantId: resolve(fields.tenant_id ?? env.TEAMS_TENANT_ID),
     clientSecretEnv: fields.clientSecretEnv ?? fields.client_secret_env ?? "TEAMS_CLIENT_SECRET",

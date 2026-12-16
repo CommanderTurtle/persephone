@@ -234,6 +234,7 @@ export function teamsConnector(http: Http): Factory {
       requireMention,
       serviceUrl: homeService,
       replyToMode,
+      typingIndicator,
       textFormat,
     } = teamsOptions(options);
     const password = credential(clientSecretEnv, "PERSEPHONE_TEAMS_CLIENT_SECRET", secret);
@@ -245,12 +246,12 @@ export function teamsConnector(http: Http): Factory {
     async function deliver(
       serviceUrl: string,
       conversationId: string,
-      text: string,
+      text: string | undefined,
       stop: AbortSignal,
       replyTo?: string,
       source?: Message,
     ) {
-      if (!text.trim() || text.length > 16_000) throw new Error("Invalid Teams message");
+      if (text !== undefined && (!text.trim() || text.length > 16_000)) throw new Error("Invalid Teams message");
       const signal = AbortSignal.any([stop, AbortSignal.timeout(12_000)]);
       try {
         if (!token || token.expires <= performance.now()) {
@@ -291,9 +292,7 @@ export function teamsConnector(http: Http): Factory {
             method: "POST",
             headers: { "content-type": "application/json", authorization: "Bearer " + access },
             body: JSON.stringify({
-              type: "message",
-              textFormat,
-              text,
+              ...(text === undefined ? { type: "typing" } : { type: "message", textFormat, text }),
               replyToId: target,
               conversation: { id: conversationId, tenantId },
               from: { id: "28:" + appId },
@@ -318,7 +317,7 @@ export function teamsConnector(http: Http): Factory {
             throw error;
           response = await post();
         }
-        if (options.requireMention === true && source && !source.direct) {
+        if (text !== undefined && options.requireMention === true && source && !source.direct) {
           // A successful send with an absent or unreadable receipt is still a successful send.
           const result = await jsonBody(response, signal).catch(() => undefined);
           if (id(result?.id)) {
@@ -330,6 +329,19 @@ export function teamsConnector(http: Http): Factory {
         token = undefined;
         throw new Error("Teams delivery failed");
       }
+    }
+
+    function replyRoute(source: Message) {
+      const { serviceUrl, conversationId, userId } = source.route ?? {};
+      if (
+        source.guild !== tenantId ||
+        !service(serviceUrl) ||
+        !id(conversationId) ||
+        (conversationId !== source.room && conversationId !== source.room + ";messageid=" + source.thread) ||
+        !id(userId) ||
+        !id(source.id)
+      ) throw new Error("Invalid Teams reply");
+      return { serviceUrl, conversationId };
     }
 
     return {
@@ -392,21 +404,17 @@ export function teamsConnector(http: Http): Factory {
         await server.stop(true);
       },
 
-      async send(source, text, stop) {
-        const { serviceUrl, conversationId, userId } = source.route ?? {};
-        if (
-          source.guild !== tenantId ||
-          !service(serviceUrl) ||
-          !id(conversationId) ||
-          (conversationId !== source.room &&
-            conversationId !== source.room + ";messageid=" + source.thread) ||
-          !id(userId) ||
-          !id(source.id) ||
-          !text.trim() ||
-          text.length > 16_000
-        ) {
-          throw new Error("Invalid Teams reply");
+      async prepare(source, stop) {
+        if (typingIndicator) {
+          const { serviceUrl, conversationId } = replyRoute(source);
+          const signal = AbortSignal.any([stop, AbortSignal.timeout(2500)]);
+          await deliver(serviceUrl, conversationId, undefined, signal, undefined, source).catch(() => {});
         }
+        return source;
+      },
+      async send(source, text, stop) {
+        const { serviceUrl, conversationId } = replyRoute(source);
+        if (!text.trim() || text.length > 16_000) throw new Error("Invalid Teams reply");
         const threaded = replyChunk(replyToMode, source.chunkIndex);
         await deliver(serviceUrl, conversationId, text, stop, threaded ? source.id : undefined, source);
       },

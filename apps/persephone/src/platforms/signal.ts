@@ -39,20 +39,25 @@ function incoming(raw: string, account: string, mention: string, flags?: Flags):
     !flags.group_allowed_users.some((id) => id === "*" || id === room || id === "group:" + room)
   )
     return;
-  const message = content(data.message, mention);
-  if (!message) return;
-  if (flags && !direct) {
-    const tag = "@" + account;
-    const tagged =
-      (Array.isArray(data.mentions) && data.mentions.some((m) => record(m).number === account)) ||
-      message.text
-        .split(tag)
-        .slice(1)
-        .some((tail) => !/^\d/.test(tail));
-    message.addressed ||= !flags.require_mention || tagged;
-    if (tagged) message.text = message.text.replaceAll(tag, "").replaceAll("\uFFFC", "").trim();
-    if (!message.text) return;
+  let bodyText = data.message;
+  let tagged = false;
+  if (flags && !direct && typeof bodyText === "string") {
+    const spans = Array.isArray(data.mentions) ? data.mentions.map(record) : [];
+    const own = spans.filter((m) => m.number === account ||
+      (!!flags.account_uuid && typeof m.uuid === "string" && m.uuid.toLowerCase() === flags.account_uuid.toLowerCase()));
+    const starts = new Set(own.map((m) => m.start));
+    const unambiguous = spans.length === 1 && own.length === 1 && bodyText.split("\uFFFC").length === 2;
+    const cleaned = bodyText.replace(/\uFFFC/g, (s, offset) => starts.has(offset) || unambiguous ? "" : s)
+      .replace(new RegExp("@\\" + account + "(?!\\d)", "g"), "");
+    const value = flags.account_uuid
+      ? cleaned.replace(new RegExp("@" + flags.account_uuid + "(?![\\da-f-])", "gi"), "")
+      : cleaned;
+    tagged = own.length > 0 || value !== bodyText;
+    bodyText = value;
   }
+  const message = content(bodyText, mention);
+  if (!message) return;
+  if (flags && !direct) message.addressed ||= !flags.require_mention || tagged;
   const alt = envelope.sourceUuid;
   const senderAlt = flags && identifier(alt) && alt !== sender && uuid.test(alt) ? alt : undefined;
   return {

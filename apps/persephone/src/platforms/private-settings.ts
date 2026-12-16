@@ -66,6 +66,7 @@ export const slackFlags = z.strictObject({
   suggested_prompts: z.union([prompts, z.strictObject({ title: item.max(75), prompts })]).optional(),
 });
 export const signalFlags = z.strictObject({
+  account_uuid: z.string().regex(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i).optional(),
   group_allowed_users: list.default([]),
   ignore_stories: flag.default(true),
   typing_indicator: flag.default(true),
