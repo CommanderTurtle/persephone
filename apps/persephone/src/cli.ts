@@ -104,9 +104,10 @@ export function explain(p: Profile, root: string) {
           cards: p.cards,
           drawings: p.drawings,
           computer: p.computer ? { ...p.computer, sharedScreenshots: true } : false,
-          controllers: p.mcp ? { servers: p.mcp.only, builtinTools: p.mcp.tools ?? [] } : false,
+          controllers: p.mcp ? { servers: p.mcp.only, builtinTools: p.mcp.tools } : false,
           rateWindow: p.limit ?? false,
         }),
+
   };
 }
 
@@ -124,11 +125,13 @@ async function serve(selected: Profile[], root: string, omp: string) {
         p.kind === "personal" && p.messaging && !p.messaging.allUsers ? new Pairing(root, p) : undefined;
       const gateway = new Gateway(p, io, state, agent(omp, p, state, io), undefined, pairs);
       await gateway.listen(stop.signal);
-    } catch {
+    } catch (e) {
       if (!stop.signal.aborted) {
         console.error(
           p.id +
-            ": stopped unexpectedly. Check credentials, state ownership, profile locks and connector setup.",
+            ": stopped unexpectedly (" +
+            (e instanceof Error ? e.message : String(e)) +
+            "). Check credentials, state ownership, profile locks and connector setup.",
         );
         process.exitCode = 1;
         halt();

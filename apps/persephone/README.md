@@ -123,23 +123,48 @@ bun run persephone serve discord lounge
 ```
 
 Grant View Channel and Send Messages, plus Read Message History for referenced
-replies. Add Send Messages in Threads for threads, Add Reactions for timeouts
-and `_react`, Embed Links for cards and Attach Files for drawings. No moderation
+replies and for `discord.historyBackfill`. Add Send Messages in Threads for threads, Add Reactions for timeouts
+and `_react` (without that grant every reaction, the timeout 🐢 included, is skipped silently, so
+the bot only looks unresponsive), Embed Links for cards and Attach Files for drawings. No moderation
 or member-list permissions. Message Content is off by default. Turn on that intent
 in Discord and set `"messageContent": true` inside `discord` (personal:
 `transport.options`) if you need replies whose content is unavailable without
-an explicit mention. Text from bots and webhooks is ignored. Output doesn't
+an explicit mention. A role ping (`<@&id>`) is not one of those: only a member mention
+(`<@id>`) or a reply addresses the bot, so a role that shares the bot's name is a dead
+entry in Discord's picker. Text from bots and webhooks is ignored. Output doesn't
 ping users or roles. A thread uses its parent's room grant but has its own history.
+
+`discord.historyBackfill` (off by default) reads up to `discord.historyBackfillLimit`
+messages ahead of the trigger from Discord itself and prepends them as context. Only
+the same sender's messages survive: another user's text, a webhook, another bot,
+another channel and anything the bot already answered are all cut, and the block is
+capped at 8 KiB. Nothing is stored by doing it.
+
+`discord.typingIndicator` (default true) keeps Discord's "is typing…" up while the turn
+runs, on the same Send Messages grant as the reply; set it false to stay quiet until the
+answer lands. A 👀 reaction on the triggering message comes with `reactions` (default
+true), and both are replaced by ❌ or ✅ on the way out, so a slow turn is never silent.
+
+`memoryDays` (default 0) files the channel log as Markdown: one directory per channel or
+thread and one file per UTC day under `agent.<id>/archive/`, each entry a
+`### <time> · <author> · <message id>` header over the text. That directory is the
+reserved `discord` shelf root, so `_read`, `_search` and `_recall` see exactly what you
+see in an editor. Only claimed `(room, id)` pairs go in SQLite, so starting after
+downtime reads each room's recent backlog from Discord once and files what is missing
+without duplicating anything; a room whose backlog cannot be read just leaves the log
+partial. Bots, webhooks and embed-only messages are not filed, replies are filed under
+`a<id>`, and one day stops at 2 MiB, so a very loud channel loses its tail rather than
+its week.
 
 | Tool | When exposed and what it sees |
 | --- | --- |
-| `_read`, `_search` | Configured roots and/or room history. Empty path lists roots. Read up to 500 numbered lines, negative offsets from end. Rust regex via `rg` (5 s, 60 hits, 10 per file). Up to 4 MiB per source file. |
-| `_recall` | Only with `memoryDays` (default 0). Literal case-insensitive query and author substring, up to 30 hits from the latest 250 messages. The same view is available as `discord/room.md`. |
+| `_read`, `_search` | Configured roots and/or room history. Empty path lists roots. Read up to 500 numbered lines, negative offsets from end. Rust regex via `rg` (5 s, 60 hits, 10 per file). Up to 4 MiB per source file. `_search` walks the configured roots in config order and `discord` last, so a common word is answered from docs before the channel log can fill the 60-hit budget. |
+| `_recall` | Only with `memoryDays` (default 0). Literal case-insensitive query and author substring, up to 30 hits from the latest 250 messages of the current channel or thread, newest first. Dates and other rooms are read with `_read` and `_search` on the `discord` root. Nothing is injected into the prompt: the model has to look, which is what keeps a loud channel cheap. |
 | `_react` | Default on, turn off with `reactions: false`. Three Unicode reactions on the triggering question (1). Timeout notification is independent. |
 | `_card` | `cards: true`. Up to two Discord Components V2 cards with text, separators, HTTPS galleries and link buttons. Links and media may contact third parties. |
 | `_draw` | `drawings: true`. Basic self-contained SVG geometry/text with viewBox, no references or CSS. Render a preview PNG in a short-lived process. Same filename replaces a draft. Post up to three on completion. |
 | `computer` | Optional [disposable guest](DESKTOP.md): 12 actions, including Bash, GUI control and screenshot sharing. Never the connector host. |
-| `mcp` | Optional controller without a VM. `mcp.only` lists MCP servers already registered in OMP's own settings and passes `--only-mcp`, so every other discovered server stays unloaded. OMP's `--no-tools` drops MCP too, so these profiles never get it: name the built-ins to keep in `mcp.tools`, or leave it unset and accept the built-in set from your OMP settings. `mcp.env` passes non-secret configuration to those children (a local service URL, say); credentials stay in `modelEnv`. |
+| `mcp` | Optional controller **in place of** the desktop: web-use without a VM. `mcp.only` lists MCP servers already registered in OMP's own settings and passes `--only-mcp`, so every other discovered server stays unloaded; their tools arrive as `mcp__<server>_<tool>`, one underscore. That branch replaces `--no-tools`, so it pins the rest itself: `--tools` carries exactly the built-ins in `mcp.tools` and `--no-lsp --no-extensions` go with it, so an unset `mcp.tools` means no built-in at all and nothing from your OMP settings. MCP arrives per server, so an `mcp__` name in `mcp.tools` is refused. `mcp.env` passes non-secret configuration to those children (a local service URL, say); credentials stay in `modelEnv`. |
 
 **Publish only curated, immutable trees**. A shelf is readable by anyone
 authorized to ask the bot. Use a dedicated read-only export, never your home
@@ -154,7 +179,10 @@ Optional on every messaging profile. Set the full `gate.url` (e.g. your Basalt
 Only use a trusted endpoint: it receives the message text before OMP does.
 There is one request with `state`, `model` (default `jev-latest`) and
 `questions.admit` of type `noul`. The gate compares `answers.admit.noul`
-(P(true), not winning confidence) to `minNoul` (default 0.5).
+(P(true), not winning confidence) to `minNoul` (default 0.5) — but only when the
+profile has no `categories`, where that floor is the sole signal. With
+`categories` the chosen id decides and the score never declines.
+
 Optional `tones` add a `choice` question to the same request. A recognized
 choice selects a local instruction for the `{{tone}}` slot, or appends it when
 the slot is absent. Invalid, negative or unavailable decisions never run OMP
@@ -186,11 +214,14 @@ Never put personal accounts, tokens, host files or your normal desktop there.
   cwd, model, persona, guild and room. YAML messaging profiles share threads by default; explicit JSON profiles also partition by sender. A change to these can
   start a fresh conversation. Personal transcripts aren't governed by the
   public history TTL. Public and board turns use `--no-session`.
-- Memory is opt-in and scoped to one guild, channel and thread. Anyone
-  authorized there can retrieve other participants' accepted messages. Remove
-  `memoryDays` and restart to clear public history. Expired rows are filtered
-  on read, pruned at startup and periodically while serving. No promise of secure
-  erasure from backups, provider records or native OMP logs.
+- Memory is opt-in and scoped to one channel or thread. Anyone authorized there
+  can retrieve other participants' accepted messages, and the log is plaintext
+  under the profile's 0700 state directory: a state backup carries the channel
+  text. Remove `memoryDays` and restart to stop keeping it, and delete the
+  profile's `archive/` directory to clear what is there. Expired days are
+  filtered on read and pruned at startup and hourly while serving. No promise of
+  secure erasure from backups, provider records or native OMP logs.
+
 - Per profile: `concurrency` 1–16 (default 2), 64 waiting turns, four waiting
   per sender. One active turn per personal conversation or public Discord
   sender. Overflow is dropped. Receipts are hashed and held for seven days,

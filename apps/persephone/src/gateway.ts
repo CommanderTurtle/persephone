@@ -20,6 +20,12 @@ export function* split(text: string) {
   }
 }
 
+/** Housekeeping and mute-recording failures carry prose, never a credential, and the reason is what
+ * an operator needs before deciding which of the two ways to fix it. */
+function reason(e: unknown) {
+  return e instanceof Error ? e.message : String(e);
+}
+
 export class Gateway {
   private queue: Message[] = [];
   private active = new Map<Promise<void>, { keys: string[]; cancel: AbortController }>();
@@ -118,7 +124,8 @@ export class Gateway {
       this.queue = this.queue.filter((q) => q.sender !== m.sender);
       try {
         this.state.block(m, Date.now() + this.p.cooldown * 1000);
-      } catch {
+      } catch (e) {
+        console.error("Cannot record the mute; stopping " + this.p.id + ": " + reason(e));
         this.stop.abort();
       }
     };
@@ -191,6 +198,29 @@ export class Gateway {
     while (this.active.size) await Promise.allSettled(this.active.keys());
   }
 
+  /**
+   * A log can lag after downtime. Read each room's backlog from the connector once before listening,
+   * newest page first, and stop at the first page with nothing new, at the retention horizon, or after
+   * five pages. A failure leaves the log partial, never a connector that will not start.
+   */
+  private async catchUp(signal: AbortSignal) {
+    if (!this.io.history || this.p.kind !== "discord-public" || !this.state.log) return;
+    const horizon = Date.now() - this.state.ttl;
+    for (const room of this.p.rooms) {
+      let before: string | undefined;
+      for (let page = 0; page < 5 && !signal.aborted; page++) {
+        const rows = await this.io.history(room, before, signal).catch(() => undefined);
+        if (!rows?.length) break;
+        let fresh = 0;
+        for (const row of rows)
+          if (row.at > horizon && this.state.file(room, row.id, row.at, row.author, row.body)) fresh++;
+        const oldest = rows.at(-1)?.at ?? 0;
+        before = rows.at(-1)?.id;
+        if (!fresh || rows.length < 100 || oldest <= horizon) break;
+      }
+    }
+  }
+
   async listen(signal: AbortSignal) {
     const scope = AbortSignal.any([signal, this.stop.signal]);
     const halt = () => this.stop.abort();
@@ -198,13 +228,16 @@ export class Gateway {
     const prune = setInterval(() => {
       try {
         this.state.prune();
-      } catch {
+      } catch (e) {
+        console.error("State housekeeping failed; stopping " + this.p.id + ": " + reason(e));
         halt();
       }
     }, 3600000);
     try {
       scope.throwIfAborted();
+      await this.catchUp(scope);
       await this.io.listen(this.receive, scope);
+
       if (!signal.aborted) throw new Error("Unexpected connector stop");
     } finally {
       clearInterval(prune);

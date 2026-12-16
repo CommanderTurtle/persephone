@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { admitted, config, type Agent, type Public } from "../src/config.ts";
@@ -218,7 +218,7 @@ test("timeout drops waiting and subsequent messages before classification or rec
   }
 });
 
-test("a controller profile keeps MCP and names its built-ins, with a bounded window", () => {
+test("a controller profile keeps MCP and holds no built-in it did not name, with a bounded window", () => {
   const controller = config.parse({
     profiles: [
       {
@@ -232,7 +232,10 @@ test("a controller profile keeps MCP and names its built-ins, with a bounded win
   expect(started.args.join(" ")).toContain("--only-mcp localflame");
   expect(started.args).not.toContain("--no-tools");
   expect(started.args).toContain("--no-skills");
-  expect(started.args).not.toContain("--tools");
+  expect(started.args).toContain("--no-lsp");
+  expect(started.args).toContain("--no-extensions");
+  // An unset mcp.tools is still a shelf: an empty --tools list leaves only the named servers' tools.
+  expect(started.args[started.args.indexOf("--tools") + 1]).toBe("");
   expect(started.env.FIRECRAWL_API_URL).toBe("http://localhost:3002");
   expect(started.env.PATH).toBe(process.env.PATH);
   const named = launch(
@@ -253,6 +256,7 @@ test("a controller profile keeps MCP and names its built-ins, with a bounded win
     { mcp: { only: ["a"], env: { lower_case: "x" } } },
     { mcp: { only: ["a"], env: { ENDPOINT: "line\nbreak" } } },
     { mcp: { only: ["a"], tools: ["read", "read"] } },
+    { mcp: { only: ["a"], tools: ["mcp__localflame_firecrawl_search"] } },
     { mcp: { only: ["a"], extra: true } },
     { limit: { minutes: 0, maxPerWindow: 6 } },
     { limit: { minutes: 1441, maxPerWindow: 6 } },
@@ -261,6 +265,88 @@ test("a controller profile keeps MCP and names its built-ins, with a bounded win
     { limit: { minutes: 10, maxPerWindow: 6, exempt: ["a"] } },
   ])
     expect(config.safeParse({ profiles: [{ ...raw, ...bad }] }).success).toBe(false);
+});
+
+test("a restart files the backlog the log missed, once, and a dead backlog read still serves", async () => {
+  using t = temp();
+  const state = new State(t.path, pub);
+  const now = Date.now();
+  const page = Array.from({ length: 100 }, (_, i) => ({
+    id: String(500 - i),
+    at: now - (i + 1) * 12_000,
+    author: "turtle",
+    body: "ask " + (500 - i),
+  }));
+  const behind = [
+    page[99]!,
+    { id: "400", at: now - 5 * 86_400_000, author: "turtle", body: "older than the window" },
+  ];
+  const asked: (string | undefined)[] = [];
+  const io: Transport = {
+    async listen() {},
+    async send() {},
+    async history(_room, before) {
+      asked.push(before);
+      return asked.length === 1 ? page : behind;
+    },
+  };
+  const g = new Gateway(pub, io, state, async () => ({ text: "no" }));
+  await expect(g.listen(new AbortController().signal)).rejects.toThrow("Unexpected connector stop");
+  const where = join(state.dir, "archive", "R");
+  // Read every dated file in the room, so a run near the UTC day boundary is still this assertion.
+  const filed = () =>
+    readdirSync(where)
+      .filter((n) => n.endsWith(".md"))
+      .map((n) => readFileSync(join(where, n), "utf8"))
+      .join("\n");
+  const log = filed();
+  expect(log).toContain("ask 500");
+  expect(log).toContain("ask 401");
+  expect(log).not.toContain("older than the window"); // outside memoryDays
+  expect(log.match(/ · 401$/gmu)).toHaveLength(1); // the second page re-sent it
+  expect(asked).toEqual([undefined, "401"]); // one page per call, oldest id as the cursor
+  state.close();
+
+  // Same directory, second run: everything is claimed already, so it reads one page and stops.
+  const again = new State(t.path, pub);
+  const second: (string | undefined)[] = [];
+  const before = filed().length;
+  await new Gateway(
+    pub,
+    {
+      async listen() {},
+      async send() {},
+      async history(_room, cursor) {
+        second.push(cursor);
+        return page;
+      },
+    },
+    again,
+    async () => ({ text: "no" }),
+  )
+    .listen(new AbortController().signal)
+    .catch(() => undefined);
+  expect(second).toEqual([undefined]);
+  expect(filed().length).toBe(before);
+  again.close();
+
+  // A connector that cannot answer for its backlog is not a reason to refuse to serve.
+  using u = temp();
+  const third = new State(u.path, pub);
+  await expect(
+    new Gateway(
+      pub,
+      {
+        async listen() {},
+        async send() {},
+        async history() {
+          throw new Error("offline");
+        },
+      },
+      third,
+      async () => ({ text: "no" }),
+    ).listen(new AbortController().signal),
+  ).rejects.toThrow("Unexpected connector stop");
 });
 
 test("gate categories admit, nudge or decline inside the one classification request", async () => {
@@ -301,7 +387,26 @@ test("gate categories admit, nudge or decline inside the one classification requ
   expect(await run("trolling")).toBe("Answer once, dryly.");
   expect(await run("harmful")).toBeNull();
   expect(await run("invented category")).toBeNull();
-  expect(await run("question", 0.2)).toBeNull();
+  // With categories the chosen id is the verdict: the score cannot decline on its own, because a plain
+  // project question and a private ask score within a hundredth of each other on a real judge.
+  expect(await run("question", 0.2)).toBe("");
+  expect(await run("harmful", 0.99)).toBeNull();
+  // Without categories that floor is the only signal there is, so it keeps gating.
+  const bare = config.parse({
+    profiles: [
+      {
+        ...raw,
+        gate: { url: "http://127.0.0.1:9000/v1/systemone", instructions: "judge", minNoul: 0.5 },
+      },
+    ],
+  }).profiles[0] as Public;
+  const score = (noul: number) =>
+    classify(bare.gate!, "text", () => "FAKE", new AbortController().signal, async (_url, opts) => {
+      expect(JSON.parse(String(opts.body)).questions).toEqual({ admit: { type: "noul", instructions: "judge" } });
+      return Response.json({ answers: { admit: { noul } } });
+    });
+  expect(await score(0.9)).toBe("");
+  expect(await score(0.4)).toBeNull();
 
   for (const bad of [
     { categories: { entries: [{ id: "a", criteria: "x" }], success: ["a"] } },

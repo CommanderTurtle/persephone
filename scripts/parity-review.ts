@@ -14,6 +14,7 @@
 //   bun run parity --fetch                    step 1 for both clones, then the since-anchor list
 //   bun run parity --only gateway --drift     step 3, and the divergence the next port must reconcile
 //   bun run parity --json                     the same report for an agent, one object per archive
+//   bun run parity --companion ~/other/archive--omp-companion   the clone is not a sibling of this repo
 //
 // Reading the report: LOOK changes a file this repo has, so it is a candidate to port; READ touches a
 // surface this repo only reimplements, so read the diff and decide; dropped maps to a path this repo no
@@ -113,12 +114,23 @@ const option = (name: string): string | undefined => {
   return index < 0 ? undefined : args[index + 1];
 };
 const wants = (name: string): boolean => args.includes(`--${name}`);
-if (args.some(value => value.startsWith("--") && !["--json", "--fetch", "--drift", "--only", "--help"].includes(value))) {
-  throw new Error(`unknown flag; usage: bun run parity [--only companion|gateway] [--fetch] [--drift] [--json]`);
+const DIRS = ["--companion", "--gateway"];
+if (
+  args.some(
+    value =>
+      value.startsWith("--") && !["--json", "--fetch", "--drift", "--only", "--help", ...DIRS].includes(value),
+  )
+) {
+  throw new Error(
+    `unknown flag; usage: bun run parity [--only companion|gateway] [--fetch] [--drift] [--json] [--companion DIR] [--gateway DIR]`,
+  );
 }
 if (wants("help")) {
   console.log([
     "usage: bun run parity [--only companion|gateway] [--fetch] [--drift] [--json]",
+    "",
+    "--companion DIR / --gateway DIR name an archive clone that is not a sibling of this repo;",
+    "the default is the ARCHIVES dir below, relative to this repo's root.",
     "",
     "Three-way check, per fork:",
     "  1. source tip   the clone's <remote>/<branch> ref            --fetch updates it",
@@ -287,7 +299,8 @@ async function drift(report: { archive: Archive; dir: string }, sink: (row: stri
 }
 
 for (const archive of chosen) {
-  const dir = resolve(rootPath, archive.dir);
+  const dir = resolve(rootPath, option(archive.name) ?? archive.dir);
+
   if (!existsSync(join(dir, ".git"))) {
     if (wants("json")) console.log(JSON.stringify({ archive: archive.name, missing: dir, anchor: archive.anchor, commits: [] }));
     else console.log(`${archive.name}: no clone at ${dir}\n`);

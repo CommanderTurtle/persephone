@@ -65,15 +65,16 @@ The [research doc](docs/RESEARCH.md) is a good spec because it's a *surface* spe
 
 Persephone's computer-use tool centers around that any capable Linux distro, or Windows, can drive the mouse and keyboard over httpd using [macrohelp](https://github.com/CommanderTurtle/macrohelp), a rudimentary automation plugin relying on the appropriate backend.
 
-The implementation matches it closely, and where it verifies, it verifies in types: `tool.ts:9-25` emits draft-7 JSON Schema with `additionalProperties: false` and `schema.parse()` before every run; `computer.ts:7-30` reproduces all 12 actions with the same names/params; `card.ts:17-68` reproduces the block grammar (text with `thumbnail` XOR `button`, gallery ≤10 with caption/spoiler, separator `divider`/`large`, buttons ≤5, `accent`/`boxed`); `shelf.ts:137-203` reproduces `_read` (1-based, negative offset, `… N more lines; read again with offset N+1`) and `_search` (60/10 caps, narrowing hint).
+The implementation matches it closely, and where it verifies, it verifies in types: `tool.ts` emits draft-7 JSON Schema with `additionalProperties: false` and `schema.parse()` before every run; `computer.ts` reproduces all 12 actions with the same names/params; `card.ts` reproduces the block grammar (text with `thumbnail` XOR `button`, gallery ≤10 with caption/spoiler, separator `divider`/`large`, buttons ≤5, `accent`/`boxed`); `shelf.ts` reproduces `_read` (1-based, negative offset, `… N more lines; read again with offset N+1`) and `_search` (60/10 caps, narrowing hint).
 
-Better than the observed original, in three places: per-profile channel memory (`memoryDays` → `shelf.ts:133` renders dated author blocks; the doc's bot had no memory db, only a public archive), in-process Rust-regex search instead of shelling to ripgrep (`shelf.ts:53` refuses ripgrep switches and ambient config — no argv risk, no `rg` dependency), and `sharedScreenshots` plumbing so `share:true` both returns and attaches.
+Better than the observed original, in three places: channel memory you can bound (`memoryDays`) written as the same dated Markdown the observed bot reads, with claimed message ids in SQLite so a restart catches up without filing anything twice (`archive.ts`) — the observed bot had the archive and no stated retention; search that takes no switches, no preprocessor and no ambient config from a caller (`shelf.ts` spawns `rg --no-config --json` with a fixed argv, which is why the profile check insists that `rg` is installed); and `sharedScreenshots` plumbing so `share:true` both returns and attaches.
 
 On integration weight: this is about as light as that feature set gets — no DB (files + locks), no queue, no HTTP server on the messaging side, one spawn per turn, and the VM reached by URL-validated POSTs so the Discord token never crosses onto the machine the agent controls (`DESKTOP.md:76-81`, `computer.ts:40`). The cost of "spawn per turn" is cold-start latency and no cross-turn OMP context except the session files; the cost of `set_host_tools` over RPC v2 is that the tool surface is coupled to OMP's host-tools contract, which the `set_host_tools` reply check makes fail-closed rather than silent.
 
 ### Running `discord-public` without the guest (computer)
 
-`computer` is optional on a public profile (`config.ts`). With the key absent, `agent.ts` never builds a `Desktop` channel: no container, no httpd bridge, no machine beyond this one. What remains is the shelf (`shelves` → `_read` / `_search` / `_recall`), channel memory (`memoryDays`, under the reserved `discord` state root) and the presentation tools you opt into — `reactions` on by default, `cards` and `drawings` off — and each of those renders on the CLI side, never in a guest. `persephone plan` prints `computer: false` for such a profile, which is the shape [examples/public.json](apps/persephone/examples/public.json) ships.
+`computer` is optional on a public profile (`config.ts`). With the key absent, `agent.ts` never builds a `Desktop` channel: no container, no httpd bridge, no machine beyond this one. What remains is the shelf (`shelves` → `_read` / `_search` / `_recall`), channel memory (`memoryDays` → dated files under `agent.<id>/archive/`, granted as the reserved `discord` root) and the presentation tools you opt into
+ — `reactions` on by default, `cards` and `drawings` off — and each of those renders on the CLI side, never in a guest. `persephone plan` prints `computer: false` for such a profile, which is the shape [examples/public.json](apps/persephone/examples/public.json) ships.
 
 Both drivers are explicit opt-ins too: `docker` needs the literal `allowGuestExecution: true` plus `image`, `network: none | persephone-*` and `runsc`, and `omarchy` needs an absolute `bridge` path to the httpd connector. The key alone implies nothing; `persephone doctor` is what proves the container image or the bridge endpoint is reachable.
 
@@ -81,9 +82,9 @@ Likewise, web-use may be opted in, even without the computer, utilizing an MCP e
 
 ### Tools and MCP on a public shelf
 
-Every access tier except `native-with-subagents` restricts built-ins: the bare tier is `--no-tools --no-skills --no-rules --no-context-files`, `read-host` adds `--tools read,grep,glob`, the writable tiers add `edit,write` (`launch.ts`). A profile with `mcp.only` takes a different branch: `--only-mcp <servers>` in place of `--no-tools`, because OMP's `--no-tools` also "load no MCP, LSP, extensions, custom tools or memory" — the two flags are alternatives, not layers. Names are OMP's own registrations, one to eight of them, and their tools arrive as `mcp__<server>__<tool>`.
+Every access tier except `native-with-subagents` restricts built-ins: the bare tier is `--no-tools --no-skills --no-rules --no-context-files`, `read-host` adds `--tools read,grep,glob`, the writable tiers add `edit,write` (`launch.ts`). A profile with `mcp` takes a different branch: `--only-mcp <servers>` in place of `--no-tools`, because OMP's `--no-tools` also "load no MCP, LSP, extensions, custom tools or memory" — the two flags are alternatives, not layers. Names are OMP's own registrations, one to eight of them, and their tools arrive as `mcp__<server>_<tool>`, one underscore between server and tool.
 
-Dropping `--no-tools` re-enables built-ins, so an `mcp` profile names the ones it keeps in `mcp.tools`; leaving it unset keeps whatever your OMP settings already enable. `mcp.env` carries non-secret child configuration — the launcher passes an explicit env allowlist, so a stdio server that needs `FIRECRAWL_API_URL` would otherwise start blind — and it refuses the base keys (`PATH`, `HOME`, the XDG dirs) so config cannot smuggle the scrubbed environment back in. Credentials still ride `modelEnv`.
+That branch owns the rest of the exposure itself, so it cannot pick up anything an unrelated entry in your OMP settings enables: it passes `--tools` with exactly the built-ins in `mcp.tools` and adds `--no-lsp --no-extensions`. An empty list is a real shelf — the model gets the named servers' tools and nothing else — which `--no-tools` cannot express while MCP is loaded. `mcp` is how you put web-use behind a controller instead of a desktop, so a profile usually sets one or the other; a name starting `mcp__` is refused in `mcp.tools`, because `--tools` filters built-ins only and MCP arrives per server, not per tool. `mcp.env` carries non-secret child configuration — the launcher passes an explicit env allowlist, so a stdio server that needs `FIRECRAWL_API_URL` would otherwise start blind — and it refuses the base keys (`PATH`, `HOME`, the XDG dirs) so config cannot smuggle the scrubbed environment back in. Credentials still ride `modelEnv`.
 
 <details><summary>The localflame controller, end to end</summary>
 
@@ -92,13 +93,14 @@ Dropping `--no-tools` re-enables built-ins, so an `mcp` profile names the ones i
   kind: discord-public
   # … discord, rooms, gate, memoryDays …
   mcp:
-    only: [localflame]          # tools arrive as mcp__localflame__*
-    tools: [read, grep]         # built-ins kept alongside them
+    only: [localflame]          # tools arrive as mcp__localflame_firecrawl_search
+    tools: [read, grep]         # built-ins kept; omit the key for none at all
     env:
       FIRECRAWL_API_URL: "http://localhost:3002"
 ```
 
-One line of containment, the way the tiers are documented: built-ins `read, grep`, exactly one named MCP server, no skills, no rules, no context files, no subagents, plus Persephone's own shelf / card / draw / react. Those last ones always arrive over `set_host_tools` on RPC v2 (`rpc.ts`), independent of MCP, so nothing collides with `mcp__*`. One consequence of enabling built-ins: OMP expands `@file` mentions in the prompt again (`rpc.ts`), which lands on top of the profile's own `@` mention handling — a loud guild is a reason to keep `mcp.tools` minimal.
+One line of containment, the way the tiers are documented: built-ins `read, grep`, exactly one named MCP server, no skills, no rules, no context files, no LSP, no extensions, no subagents, plus Persephone's own shelf / card / draw / react.
+ Those last ones always arrive over `set_host_tools` on RPC v2 (`rpc.ts`), independent of MCP, so nothing collides with `mcp__*`. One consequence of enabling built-ins: OMP expands `@file` mentions in the prompt again (`rpc.ts`), which lands on top of the profile's own `@` mention handling — a loud guild is a reason to keep `mcp.tools` minimal.
 </details>
 
 ### The rate window
@@ -135,9 +137,10 @@ gate:
       - { id: unusual,    criteria: "off-topic oddity" }
 ```
 
-Two to thirty-two entries with unique ids, and `success` a non-empty subset of them; the schema rejects anything else. A chosen id in `success` runs the turn. Outside `success` **with** an `instruction`, the bot answers *with that instruction as `{{tone}}`* — a tone-shaped nudge, not a blocker, so hostility can get one dry correction instead of silence. Outside `success` without one, or any id the model invented, the reply is `This request was declined.`; an invented id never buys its way in. Choice questions get 15 seconds instead of the 10 the noul and tone questions get, and `minNoul` stays an independent floor: both must pass.
+Two to thirty-two entries with unique ids, and `success` a non-empty subset of them; the schema rejects anything else. A chosen id in `success` runs the turn. Outside `success` **with** an `instruction`, the bot answers *with that instruction as `{{tone}}`* — a tone-shaped nudge, not a blocker, so hostility can get one dry correction instead of silence. Outside `success` without one, or any id the model invented, the reply is `This request was declined.`; an invented id never buys its way in. Choice questions get 15 seconds instead of the 10 the noul and tone questions get. `minNoul` is an independent floor **only for a gate without `categories`**: with categories the chosen id is the verdict, and the score cannot decline on its own — in a measured run a plain project question scored 0.4991 and a `.env` ask 0.4449, so any floor that keeps the private ask out also drops the question.
 
-That is the whole boundary: only `noul < minNoul`, or a rejected category without an instruction, declines a request; everything else reaches the model. Which is why a six-way taxonomy is one more `choice` question on the existing POST rather than a new verdict type, and why it composes with the rate window — declined noise never reaches the window, a nudged turn does.
+That is the whole boundary: a rejected category without an instruction, an invented id, or — with no `categories` configured — `noul < minNoul` declines a request; everything else reaches the model.
+ Which is why a six-way taxonomy is one more `choice` question on the existing POST rather than a new verdict type, and why it composes with the rate window — declined noise never reaches the window, a nudged turn does.
 
 Unrelated, similar name: `messaging.personalities` (`config.ts`) is the personal-profile per-room personality map, nothing to do with JEV.
 

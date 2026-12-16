@@ -32,7 +32,10 @@ const systemOne = z
     keyEnv: token.optional(),
     model: exact.default("jev-latest"),
     instructions: z.string().min(1).max(4000),
+    // Only consulted without `categories`: with them, the chosen id is the verdict and this floor is
+    // not consulted at all.
     minNoul: z.number().min(0).max(1).default(0.5),
+
     categories: z
       .strictObject({
         entries: z.array(category).min(2).max(32).refine((c) => unique(c.map((e) => e.id))),
@@ -156,12 +159,17 @@ const computer = z.discriminatedUnion("driver", [
 // because --no-tools unloads MCP as well. mcp.env is for non-secret child configuration;
 // credentials stay in modelEnv.
 const mcpServer = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/u);
-const builtinTool = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/u);
+// --tools filters built-ins only: naming an MCP tool there is accepted and ignored, because MCP
+// arrives per server through mcp.only. Refuse the prefix instead of silently losing the intent.
+const builtinTool = z
+  .string()
+  .regex(/^[a-z][a-z0-9_]{0,63}$/u)
+  .refine((name) => !name.startsWith("mcp__"), "MCP tools arrive per server through mcp.only");
 const baseEnv =
   /^(?:PATH|HOME|LANG|LC_ALL|TMPDIR|TMP|TEMP|USERPROFILE|APPDATA|LOCALAPPDATA|SystemRoot|WINDIR|PATHEXT|XDG_[A-Z_]+)$/u;
 const mcp = z.strictObject({
   only: z.array(mcpServer).min(1).max(8).refine(unique),
-  tools: z.array(builtinTool).min(1).max(24).refine(unique).optional(),
+  tools: z.array(builtinTool).max(24).refine(unique).default([]),
   env: z
     .record(
       z
@@ -181,9 +189,16 @@ const publicBot = z
   .strictObject({
     ...base,
     kind: z.literal("discord-public"),
-    discord: discord.extend({ guilds: ids }),
+    discord: discord.extend({
+      guilds: ids,
+      historyBackfill: z.boolean().default(false),
+      historyBackfillLimit: z.int().min(0).max(100).default(50),
+      // The connector only types when asked, and a public turn can run a minute, so this defaults on.
+      typingIndicator: z.boolean().default(true),
+    }),
     rooms: ids,
     allow: ids.optional(),
+
     shelves: z.record(id, path).default({}),
     memoryDays: z.int().min(0).max(365).default(0),
     reactions: z.boolean().default(true),

@@ -26,7 +26,12 @@ export function agent(omp: string, p: Agent, state: State, transport: Transport)
     const tools: Tool[] = [];
     if (p.kind === "discussions") tools.push(...shelf({ repo: p.tree }));
     if (p.kind === "discord-public") {
-      tools.push(...shelf(p.shelves, p.memoryDays ? () => state.history(m) : undefined));
+      // discord is granted, not configured: the profile's own log, and last in search order.
+      const log = p.memoryDays ? state.log : undefined;
+      tools.push(
+        ...shelf(log ? { ...p.shelves, discord: log.dir } : p.shelves, log ? () => state.history(m) : undefined),
+      );
+
       if (vm) tools.push(computer(vm, media));
       if (p.cards) tools.push(card(media));
       if (p.drawings) tools.push(draw(media));

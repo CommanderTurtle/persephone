@@ -2873,3 +2873,31 @@ License, then reproduces the copywrite, attribution, and notice its authors carr
 **Consequences:** One file answers where credit is owed. The staged payload digest covers the
 credits file, so a missing or edited credit fails an install closed. A reader follows the source
 link under each entry to reach what a component's own authors publish.
+
+## ADR-052 — Public channel memory as dated Markdown, claimed ids in SQLite
+
+**Status:** Accepted
+
+**Date:** 2026-12-16
+
+**Context:** The public shelf bot this project mirrors keeps its channel log as dated Markdown: the
+archive stays auditable, the model searches it with the same tool it uses for docs, and no chat
+database grows without bound. The first implementation kept that text in `state.sqlite` and showed
+it as a virtual `discord/room.md`, so the log was invisible to `rg`, invisible to an operator
+reading the state directory, and had no way to notice what the connector missed while it was down.
+
+**Decision:** A public profile with `memoryDays` files the log under `agent.<id>/archive/<room>/<date>.md`
+(`archive.ts`): one file per UTC day, one block per message under a
+`### <time> · <author> · <message id>` header, 2 MiB per day. That directory is granted as the
+reserved `discord` shelf root, so `_read`, `_search` and `_recall` see what an editor sees. Claimed
+`(room, id)` pairs stay in SQLite, and `listen()` reads each configured room's backlog from the
+connector before subscribing (`gateway.ts`), stopping at the first page with nothing new, at the
+retention horizon, or after five pages, whichever comes first. The connector drops bots, webhooks
+and non-text messages; the gateway files its own replies as `a<id>`; `_search` answers from the
+configured roots first and the log last.
+
+**Consequences:** The archive is plain files that `rg`, a pager and a text editor all reach, and a
+restart after downtime fills the gap without filing anything twice. Channel text now lives on disk,
+so a backup of the state directory carries it, and a day that fills drops its tail rather than
+growing the week, which matches the partial archives the observed bot reports of itself. SQLite
+keeps only ids, mutes, receipts and counters, so it stays bounded by retention either way.

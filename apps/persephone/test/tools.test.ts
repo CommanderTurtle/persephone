@@ -17,7 +17,12 @@ test("virtual shelf: no outside, hidden or linked paths; numbered paging, litera
     writeFileSync(join(root, "hello.md"), "abc\n" + "Foo\n".repeat(15) + "fin");
     writeFileSync(join(root, ".env"), "Foo-SECRET");
     symlinkSync(dir, join(root, "out"), "junction");
-    const tools = shelf({ omp: root }, () => [{ author: "a", at: 10, body: "literal .* (abc)" }]);
+    // A real log root, the shape state.ts writes: one directory per room, one dated file per day.
+    const room = "1528919988843446392";
+    const log = join(dir, "log");
+    mkdirSync(join(log, room), { recursive: true });
+    writeFileSync(join(log, room, "1970-01-01.md"), "### 1970-01-01T00:00:00.010Z · a · 12\nliteral .* (abc)\n\n");
+    const tools = shelf({ omp: root, discord: log }, () => [{ author: "a", at: 10, body: "literal .* (abc)" }]);
     const run = async (name: string, v: unknown) =>
       JSON.stringify(await tools.find((t) => t.name === name)!.invoke(v, signal));
     for (const path of [
@@ -31,9 +36,16 @@ test("virtual shelf: no outside, hidden or linked paths; numbered paging, litera
     ])
       await expect(run("_read", { path })).rejects.toThrow();
     expect(await run("_read", { path: "omp/hello.md", offset: -1 })).toContain("17| fin");
-    expect(await run("_read", { path: "discord/room.md" })).toContain("literal");
+    expect(await run("_read", { path: "discord" })).toContain(room + "/");
+    expect(await run("_read", { path: "discord/" + room })).toContain("1970-01-01.md");
+    expect(await run("_read", { path: "discord/" + room + "/1970-01-01.md" })).toContain("literal");
+    expect(await run("_search", { pattern: "literal" })).toContain("discord/" + room + "/1970-01-01.md:");
+    expect(await run("_recall", { path: "discord", query: "literal" })).toContain("literal");
+    await expect(run("_recall", { path: "omp", query: "literal" })).rejects.toThrow();
     expect(await run("_recall", { query: ".*" })).toContain("literal");
+
     expect(await run("_recall", { query: "^lit" })).not.toContain("literal");
+
     const hits = await run("_search", { pattern: "foo", ignore_case: true });
     expect(hits.match(/Foo/g)?.length).toBe(10);
     expect(hits).not.toContain("SECRET");

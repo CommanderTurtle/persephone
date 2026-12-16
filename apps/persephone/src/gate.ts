@@ -42,14 +42,19 @@ export async function classify(
     http,
   );
   const answers = record(result.answers);
-  const score = record(answers.admit).noul;
-  if (typeof score !== "number" || !Number.isFinite(score) || score < gate.minNoul || score > 1) return null;
   if (categories) {
+    // The chosen id is the verdict. The score member still rides in the same request (the adapter
+    // answers members in parallel lanes) but cannot decline: a plain question and a private ask score
+    // within a hundredth of each other, so a floor there rejects the turn you wanted most.
     const chosen = categories.entries.find((c) => c.id === record(answers.category).choice);
     // An unlisted category fails closed. A rejected one still answers when it carries a nudge.
     if (!chosen) return null;
     if (!categories.success.includes(chosen.id)) return chosen.instruction ?? null;
+  } else {
+    const score = record(answers.admit).noul;
+    if (typeof score !== "number" || !Number.isFinite(score) || score < gate.minNoul || score > 1) return null;
   }
+
   if (!gate.tones.length) return "";
   return gate.tones.find((t) => t.id === record(answers.tone).choice)?.instruction ?? null;
 }

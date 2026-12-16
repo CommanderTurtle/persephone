@@ -5,6 +5,7 @@ import { digest } from "./launch.ts";
 import type { Agent } from "./config.ts";
 import type { Message } from "./platform.ts";
 import type { Entry } from "./shelf.ts";
+import { Archive, Log } from "./archive.ts";
 
 export function privateDir(path: string) {
   path = resolve(path);
@@ -33,6 +34,8 @@ export class State {
   readonly db: Database;
   readonly ttl: number;
   readonly window: number;
+  /** The channel log, when the profile keeps one: Markdown on disk, claimed ids in this database. */
+  readonly log: Log | undefined;
   constructor(root: string, p: Agent) {
     this.dir = privateDir(join(privateDir(root), "agent." + p.id));
     privateDir(join(this.dir, p.kind === "personal" ? "sessions" : "empty"));
@@ -42,6 +45,15 @@ export class State {
     this.db = new Database(file, { create: true, strict: true });
     this.ttl = p.kind === "discord-public" ? p.memoryDays * day : 0;
     this.window = p.kind === "discord-public" ? (p.limit?.minutes ?? 0) * 60000 : 0;
+    let log: Log | undefined;
+    try {
+      if (p.kind === "discord-public" && p.memoryDays)
+        log = new Log(privateDir(join(this.dir, "archive")), p.memoryDays);
+    } catch (e) {
+      this.db.close();
+      throw e;
+    }
+    this.log = log;
     try {
       // One owner per profile: a second launcher must not race an ongoing edit.
       for (const statement of [
@@ -55,8 +67,10 @@ export class State {
         "CREATE TABLE IF NOT EXISTS blocked (sender TEXT PRIMARY KEY, expires INTEGER)",
         "CREATE TABLE IF NOT EXISTS turns (sender TEXT, at INTEGER)",
         "CREATE INDEX IF NOT EXISTS turns_window ON turns(sender, at DESC)",
-        "CREATE TABLE IF NOT EXISTS history (room TEXT, at INTEGER, author TEXT, body TEXT)",
-        "CREATE INDEX IF NOT EXISTS recent ON history(room,at DESC)",
+        "CREATE TABLE IF NOT EXISTS logs (room TEXT, id TEXT, at INTEGER, PRIMARY KEY(room,id))",
+        // The channel text lives in dated Markdown under archive/, where rg can reach it; only the
+        // claimed ids stay here, so a restart that catches up files nothing twice.
+        "DROP TABLE IF EXISTS history",
       ])
         this.db.exec(statement);
       this.prune();
@@ -69,7 +83,8 @@ export class State {
     this.db.run("DELETE FROM blocked WHERE expires<=?", [now]);
     this.db.run("DELETE FROM seen WHERE expires<=?", [now]);
     this.db.run("DELETE FROM turns WHERE at<=?", [now - Math.max(this.window, 3600000)]);
-    this.db.run("DELETE FROM history WHERE at<=?", [now - this.ttl]);
+    this.db.run("DELETE FROM logs WHERE at<=?", [now - this.ttl]);
+    this.log?.prune(now);
   }
   blocked(m: Message, now = Date.now()) {
     return !!this.db.query("SELECT 1 FROM blocked WHERE sender=? AND expires>?").get(digest(m.sender), now);
@@ -104,25 +119,33 @@ export class State {
     );
   }
 
+  /** Claim a room and transport id for the archive: false if it is filed, expired or out of window. */
+  logged(where: string, id: string, at: number, now = Date.now()) {
+    if (!this.ttl || !this.log || at <= now - this.ttl || !Archive.test(id)) return false;
+    return this.db.run("INSERT OR IGNORE INTO logs VALUES (?,?,?)", [where, id, at]).changes === 1;
+  }
+
+  /** File one message, claim first, so a live turn and a restart catch-up cannot both write it. */
+  file(where: string, id: string, at: number, author: string, body: string) {
+    return this.logged(where, id, at) && !!this.log?.write(where, at, author, id, body);
+  }
+
   record(m: Message, answer?: string) {
-    if (!this.ttl) return;
-    this.db.run("INSERT INTO history VALUES (?,?,?,?)", [
-      room(m),
+    this.file(
+      m.thread ?? m.room,
+      (answer === undefined ? "" : "a") + m.id,
       Date.now(),
       answer === undefined ? (m.author ?? m.sender) : "assistant",
-      (answer ?? m.text).slice(0, 24000),
-    ]);
+      answer ?? m.text,
+    );
   }
+
   history(m: Message): Entry[] {
-    if (!this.ttl) return [];
-    return this.db
-      .query<
-        Entry,
-        [string, number]
-      >("SELECT at, author, body FROM history WHERE room=? AND at>? ORDER BY at DESC,rowid DESC LIMIT 250")
-      .all(room(m), Date.now() - this.ttl);
+    return this.log?.read(m.thread ?? m.room) ?? [];
   }
+
   close() {
+
     this.db.close();
   }
 }

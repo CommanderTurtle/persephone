@@ -31,6 +31,19 @@ export interface Transport {
   send(message: Message, text: string, signal: AbortSignal): Promise<void>;
   react?(message: Message, emoji: string, signal: AbortSignal): Promise<void>;
   publish?(message: Message, media: Media, signal: AbortSignal): Promise<void>;
+  /**
+   * Up to 100 human messages in one room, newest first, older than `before` (unset: start at the
+   * newest). Only a public archive asks, so a connector without a backlog read returns undefined.
+   */
+  history?(room: string, before: string | undefined, signal: AbortSignal): Promise<Archived[] | undefined>;
+}
+
+/** One archived channel message, already narrowed to what a public log keeps. */
+export interface Archived {
+  id: string;
+  at: number;
+  author: string;
+  body: string;
 }
 export interface Media {
   cards: object[][];

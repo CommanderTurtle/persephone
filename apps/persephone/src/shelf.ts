@@ -125,13 +125,11 @@ async function search(
 }
 
 export function shelf(roots: Record<string, string>, history?: () => Entry[]) {
-  const names = Object.keys(roots);
-  if (history) names.push("discord");
+  // The channel log answers last, so a common word is answered from the docs roots before the log can
+  // fill the hit budget, which is how the observed public bot behaves as well.
+  const names = Object.keys(roots).filter((n) => n !== "discord");
+  if (roots.discord) names.push("discord");
   if (!names.length) return [];
-  const markdown = () =>
-    history!()
-      .map((e) => "### " + new Date(e.at).toISOString() + " · " + e.author + "\n" + e.body)
-      .join("\n\n");
   const tools = [
     tool(
       "_read",
@@ -143,8 +141,6 @@ export function shelf(roots: Record<string, string>, history?: () => Entry[]) {
         const key = path.replace(/\/$/, "");
         let lines: string[];
         if (!key || key === ".") lines = names.map((n) => n + "/");
-        else if (key === "discord" && history) lines = ["room.md"];
-        else if (key === "discord/room.md" && history) lines = markdown().split("\n");
         else {
           const item = await locate(roots, key);
           lines = await read(item.file, item.directory);
@@ -180,15 +176,7 @@ export function shelf(roots: Record<string, string>, history?: () => Entry[]) {
         const budget = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
         const hits: string[] = [];
         for (const name of !path || path === "." ? names : [path.replace(/\/$/, "")]) {
-          const memory = history && ["discord", "discord/room.md"].includes(name);
-          await search(
-            memory ? "discord/room.md" : name,
-            memory ? markdown() : await locate(roots, name),
-            pattern,
-            ignore_case,
-            budget,
-            hits,
-          );
+          await search(name, await locate(roots, name), pattern, ignore_case, budget, hits);
           if (hits.length >= 60) break;
         }
         if (hits.length >= 60) hits.push("… match limit reached; narrow the pattern or path");
@@ -201,11 +189,11 @@ export function shelf(roots: Record<string, string>, history?: () => Entry[]) {
     tools.push(
       tool(
         "_recall",
-        "Newest complete messages in this channel/thread, matching literal substrings.",
+        "Newest complete messages in this channel or thread, matching literal substrings. Dates and rooms come from _read and _search on the discord root.",
         z.strictObject({
           query: z.string().max(500).optional(),
           author: z.string().max(128).optional(),
-          path: z.enum(["discord", "discord/room.md"]).optional(),
+          path: z.enum(["discord"]).optional(),
           limit: z.int().min(1).max(30).optional(),
         }),
         ({ query = "", author = "", limit = 10 }) => {

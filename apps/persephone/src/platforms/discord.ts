@@ -397,7 +397,34 @@ export function discord(
     },
     react: reaction,
 
+    async history(where, before, signal) {
+      if (!/^[0-9]{5,25}$/.test(where)) return undefined;
+      const optional = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+      const rows = await request(
+        "channels/" + where + "/messages?limit=100" + (before ? "&before=" + before : ""),
+        optional,
+        "GET",
+        undefined,
+        0,
+      ).catch(() => undefined);
+      if (!Array.isArray(rows)) return undefined;
+      const out: { id: string; at: number; author: string; body: string }[] = [];
+      for (const row of rows) {
+        const item = record(row);
+        const who = record(item.author);
+        // Bots, webhooks and embed-only shells are not a person asking something of the shelf.
+        if (item.webhook_id || who.bot) continue;
+        if (item.type !== MessageType.Default && item.type !== MessageType.Reply) continue;
+        const at = Date.parse(String(item.timestamp));
+        const author = typeof who.username === "string" ? who.username.slice(0, 128) : "";
+        if (!author || !Number.isFinite(at) || typeof item.content !== "string") continue;
+        out.push({ id: String(item.id), at, author, body: item.content.slice(0, 24000) });
+      }
+      return out;
+    },
+
     async publish(m, media, signal) {
+
       for (const components of media.cards) await post(m, { flags: 32768, components }, signal);
       if (!media.images.size) return;
       const data = new FormData();

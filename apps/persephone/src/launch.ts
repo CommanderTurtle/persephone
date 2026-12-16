@@ -63,8 +63,11 @@ export function launch(p: Agent, m: Message, dir: string, tone: string, session?
     args.push("--no-skills", "--no-rules", "--no-context-files");
     if (access !== "chat")
       args.push("--tools", "read,grep,glob" + (access === "edit-host" ? ",edit,write" : ""));
-    else if (mcp?.tools?.length) args.push("--tools", mcp.tools.join(","));
+    // An empty --tools list is the shelf that --no-tools cannot express while MCP is loaded, and the
+    // two flags it replaces cannot switch off; pin them too so ambient OMP settings add nothing.
+    else if (mcp) args.push("--tools", mcp.tools.join(","), "--no-lsp", "--no-extensions");
   }
+
   if (mcp) args.push("--only-mcp", mcp.only.join(","));
   const model = session?.model ?? p.model;
   if (model) args.push("--model", model);
