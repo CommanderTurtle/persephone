@@ -17,7 +17,7 @@ the steps below.
 | **Library** | `slack-bolt` / `slack_sdk` for Python (Socket Mode) |
 | **Connection** | WebSocket — no public URL required |
 | **Auth tokens needed** | Bot Token (`xoxb-`) + App-Level Token (`xapp-`) |
-| **User identification** | Slack Member IDs (e.g., `U01ABC2DEF3`) |
+| **User identification** | Slack Member IDs (e.g., `U…`) |
 
 ---
 
@@ -192,7 +192,7 @@ To find a Member ID:
 3. Click the **⋮** (more) button
 4. Select **Copy member ID**
 
-Member IDs look like `U01ABC2DEF3`. You need your own Member ID at minimum.
+Member IDs look like `U…`. You need your own Member ID at minimum.
 
 ---
 
@@ -204,7 +204,7 @@ Add the following to your `~/.hermes/.env` file:
 # Required
 SLACK_BOT_TOKEN=xoxb-your-bot-token-here
 SLACK_APP_TOKEN=xapp-your-app-token-here
-SLACK_ALLOWED_USERS=U01ABC2DEF3              # Comma-separated Member IDs
+SLACK_ALLOWED_USERS=YOUR_MEMBER_ID          # Comma-separated Member IDs
 
 # Optional
 SLACK_HOME_CHANNEL=C01234567890              # Default channel for cron/scheduled messages
@@ -962,7 +962,7 @@ Cron jobs (see the [cron guide](https://hermesagent.com/docs/user-guide/features
 |------------------|----------------|
 | `slack` | The home channel (`SLACK_HOME_CHANNEL`) |
 | `slack:C0123456789` | A specific channel by ID |
-| `slack:U0123456789` | That user's **DM** — the bare user ID is resolved to a DM conversation automatically (requires the `im:write` scope) |
+| `slack:U…` | That user's **DM** — the bare user ID is resolved to a DM conversation automatically (requires the `im:write` scope) |
 
 Delivery works even when the cron process isn't co-located with the gateway — Hermes falls back to a standalone Web API sender using `SLACK_BOT_TOKEN`. `MEDIA:` attachments in the cron output are uploaded as native Slack file shares to the same target.
 
@@ -1008,7 +1008,7 @@ This file is a JSON object mapping team IDs to token entries:
 
 ```json
 {
-  "T01ABC2DEF3": {
+  "T_WORKSPACE_ID": {
     "token": "xoxb-workspace-token-here",
     "team_name": "My Workspace"
   }
@@ -1062,7 +1062,7 @@ This is ideal for DMs or channels with a dedicated purpose (flashcards, a domain
 slack:
   channel_skill_bindings:
     # DM channel — always runs in "german-flashcards" mode
-    - id: "D0ATH9TQ0G6"
+    - id: "D_CHANNEL_ID"
       skills:
         - german-flashcards
     # Research channel — preload multiple skills in order
