@@ -1,0 +1,7 @@
+{
+  "services": [
+    { "name": "public", "config": "discord-public-example.yaml" },
+    { "name": "wish", "config": "wish-example.yaml" },
+    { "name": "countku", "config": "countku-example.yaml", "enabled": false }
+  ]
+}

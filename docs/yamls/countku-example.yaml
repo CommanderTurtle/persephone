@@ -1,0 +1,11 @@
+app: countkusbot
+token_env: COUNTKU_DISCORD_TOKEN # names the variable holding this bot's Discord token
+# SQLite file that holds the running count. Relative paths resolve from this file, so the
+# default lands beside the checkout; use an absolute path for a private location.
+database: data/countku-discord.sqlite
+# Register the slash commands at startup. Set false where another process owns command
+# registration, or to keep a staging bot from touching the live command list.
+register_commands: true
+# Optional: restrict commands and counting to one server. Omit it to serve every server
+# the bot has joined. Numeric ID, quoted so YAML keeps it a string.
+# guild_id: "100000000000000002"

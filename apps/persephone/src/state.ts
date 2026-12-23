@@ -38,7 +38,11 @@ export class State {
   readonly log: Log | undefined;
   constructor(root: string, p: Agent) {
     this.dir = privateDir(join(privateDir(root), "agent." + p.id));
-    privateDir(join(this.dir, p.kind === "personal" ? "sessions" : "empty"));
+    // `sessions/` holds OMP's own conversation transcripts: a personal profile's, and the turns an
+    // app's advisor runs through a public profile. `empty/` is the working directory those turns run
+    // in, so a no-tool turn is never launched inside the operator's own tree.
+    privateDir(join(this.dir, "sessions"));
+    privateDir(join(this.dir, "empty"));
     const file = join(this.dir, "state.sqlite");
     const stat = lstatSync(file, { throwIfNoEntry: false });
     if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error("Unsafe state file");

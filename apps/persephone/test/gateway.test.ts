@@ -320,12 +320,12 @@ test("a restart files the backlog the log missed, once, and a dead backlog read 
   const page = Array.from({ length: 100 }, (_, i) => ({
     id: String(500 - i),
     at: now - (i + 1) * 12_000,
-    author: "turtle",
+    author: "asker",
     body: "ask " + (500 - i),
   }));
   const behind = [
     page[99]!,
-    { id: "400", at: now - 5 * 86_400_000, author: "turtle", body: "older than the window" },
+    { id: "400", at: now - 5 * 86_400_000, author: "asker", body: "older than the window" },
   ];
   const asked: (string | undefined)[] = [];
   const io: Transport = {

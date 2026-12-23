@@ -17,6 +17,8 @@ config.json
 publisher-token
 *.sock
 *.pipe
+*.sqlite
+*.sqlite-*
 
 # Editor files
 .idea/

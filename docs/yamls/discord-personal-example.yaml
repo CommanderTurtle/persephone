@@ -1,0 +1,141 @@
+# One personal Discord bot, every supported setting, nothing personal.
+#
+#   bun run persephone --config docs/yamls/discord-personal-example.yaml list
+#   bun run persephone --config docs/yamls/discord-personal-example.yaml plan discord
+#   bun run persephone --config docs/yamls/discord-personal-example.yaml doctor discord
+#   bun run persephone --config docs/yamls/discord-personal-example.yaml serve discord
+#
+# Requires: export DISCORD_BOT_TOKEN=… (a credential field may name another variable with
+# ${MY_DISCORD_TOKEN}; a raw secret never belongs in this file). The application needs the
+# bot token, the `applications.commands` scope, and View Channel / Send Messages / Send
+# Messages in Threads / Add Reactions / Attach Files. Discord IDs are numeric strings:
+# quote them, and use IDs rather than mutable names.
+#
+# Every key below may sit directly under the platform or inside `extra`, never both. An
+# explicit YAML flag beats the inherited DISCORD_<UPPERCASE_NAME> environment value, and a
+# non-empty environment value beats YAML. Unknown active settings fail closed. See
+# apps/persephone/docs/discord-flags.md and apps/persephone/docs/messaging.md.
+
+persephone:
+  # Absolute workspace where `omp --resume` is also run. Set it before enabling host access.
+  cwd: /srv/example/workspace
+  # chat | read-host | edit-host | native-with-subagents. A gate may only reduce this.
+  access: chat
+  # private keeps OMP sessions in Persephone's state directory; workspace shares them with
+  # the CLI history in cwd. Switching stores starts a new conversation list.
+  sessionStore: workspace
+  # {{tone}} is replaced by the tone the classifier chose, or by the first tone configured.
+  persona: "You are Persephone. {{tone}}"
+  timeout: 180 # per-turn deadline in seconds
+  cooldown: 60 # mute that follows one, with the 🐢 gesture and its text fallback
+  concurrency: 2 # turns at once for this profile, 1-16
+  modelEnv: [] # provider variable names forwarded to OMP; the values stay in the environment
+  # gate: a System One classifier. Omit `gateUsers` to classify everyone admitted below.
+  #   gate:
+  #     url: http://127.0.0.1:9000/v1/systemone # loopback http, or https
+  #     keyEnv: SYSTEMONE_API_KEY # omit when the adapter needs no key
+  #     model: jev-latest # default
+  #     instructions: Decline requests that are hostile, off-topic, or ask for private data.
+  #     minNoul: 0.5 # only consulted without `categories`
+  #     categories:
+  #       entries:
+  #         - id: welcome
+  #           criteria: A greeting, thanks or a joke.
+  #           instruction: Keep it brief and friendly. # optional per-category instruction
+  #         - id: work
+  #           criteria: A request to do something in the workspace.
+  #         - id: hostile
+  #           criteria: Abuse, provocation, or a private detail being fished for.
+  #       success: [welcome, work] # ids that may run; every id needs an entry
+  #     tones: # zero or at least two; one tone is rejected
+  #       - id: plain
+  #         criteria: An ordinary question or request.
+  #         instruction: Answer plainly, no preamble.
+  #       - id: dry
+  #         criteria: Something that invites a joke back.
+  #         instruction: Keep it dry and short.
+
+discord:
+  enabled: true
+  token: ${DISCORD_BOT_TOKEN}
+  # Admission. `allowed_users` may also be a comma-separated list, or come from
+  # DISCORD_ALLOWED_USERS; GATEWAY_ALLOWED_USERS is additive.
+  allowed_users: ["100000000000000001"]
+  allowed_roles: [] # verified server roles that grant access; the everyone role never does
+  dm_role_auth_guild: "" # with roles enabled, check DM senders against this one server
+  guilds: ["200000000000000001"] # restrict by server ID
+  # Rooms. `allowed_channels` (alias `rooms`) limits groups, never DMs. Omit the list to use
+  # the connector's normal addressing everywhere; `rooms: []` means DMs only.
+  allowed_channels: ["300000000000000001"]
+  allow_all_users: false # chat-only wildcard; avoid in a host-capable setup
+  direct: true # DMs are on by default
+  # Unknown DMs: pair (a one-use code, default), ignore, or decline with one reply per day.
+  unauthorized_dm_behavior: pair
+  unauthorized_dm_decline_message: "Send me a message in the room where I'm invited."
+  # Mention rules. A server message needs a bot mention or a reply to the bot.
+  require_mention: true
+  thread_require_mention: false # apply the same rule in threads the bot joined or started
+  free_response_channels: ["300000000000000002"] # answer without a mention here
+  ignored_channels: ["300000000000000003"] # skip even on mention; beats free response
+  ignore_no_mention: true # skip messages aimed at somebody else
+  # Threading. An admitted top-level message opens a public thread; replies and DMs stay put.
+  auto_thread: true
+  free_response_auto_thread: false
+  no_thread_channels: ["300000000000000002"]
+  # Delivery.
+  reply_to_mode: first # off | first | all
+  reactions: true # 👀 while working, then ✅ or ❌ on the original message
+  typing_indicator: true
+  message_content: true # the Message Content intent; off limits what Discord delivers
+  history_backfill: true # read recent messages before a mention, reply or thread turn
+  history_backfill_limit: 50 # 0-100, stopping at the last bot response
+  allow_bots: none # none | mentions | all; at most 20 bot inputs per channel per 5 minutes
+  bots_require_inline_mention: true
+  allow_mentions: { users: false, replied_user: false } # outbound pings: also everyone, roles
+  # Native slash commands: safe (default) creates or edits only this application's commands,
+  # bulk replaces a dedicated command set, off registers and handles nothing.
+  command_sync_policy: safe
+  # Where `bun run persephone send discord` delivers. A string ID, or an object.
+  home_channel:
+    chat_id: "300000000000000001"
+    name: Room # ignored here; kept by the reader for other transports
+    # thread_id: "300000000000000004" # optional; DISCORD_HOME_CHANNEL_THREAD_ID also sets it
+  # Session shape, per conversation.
+  group_sessions_per_user: true # a shared group session split per person
+  thread_sessions_per_user: false # a thread shares one conversation with its participants
+  reset_triggers: [/new, /reset] # replace the phrases that start a fresh session
+  busy_input_mode: queue # queue | steer | interrupt, for text sent while a turn runs
+  # Command permissions. Admin lists apply per conversation type; empty means every admitted
+  # sender may use every command. Non-admins always keep /help, /commands and /whoami.
+  allow_admin_from: ["100000000000000001"] # operators in DMs
+  group_allow_admin_from: [] # operators in groups
+  user_allowed_commands: [] # DM allowlist; falls back to the group list when empty
+  group_user_allowed_commands: [status, usage] # what non-operators may run in groups
+  group_allow_from: [] # replaces sender admission in rooms; DMs keep allowed_users
+  # Per-channel settings resolve by thread ID, then parent channel. A system prompt replaces
+  # the persona; channel_prompts adds guidance beside it. Provider and model are names
+  # installed in OMP. allow_silence permits a bare NO_REPLY or [SILENT] to send nothing.
+  channel_overrides:
+    "300000000000000002":
+      model: local/small
+      provider: ollama
+      system_prompt: "You are the room's editor. {{tone}}"
+      allow_silence: true
+  channel_prompts:
+    "300000000000000001": "Keep replies under three sentences in this room."
+  # Named personas for /personality.
+  personalities:
+    brief: "Lead with the conclusion. Keep it to a paragraph."
+  # Models offered by /model, in provider:model form.
+  models: [local/small, local/large]
+  # Tracked tool noise is silenced when a turn has nothing to say.
+  allow_silence: false
+  # Per-profile overrides of the `persephone` defaults above.
+  persephone:
+    access: chat
+    timeout: 240
+    persona: "You are the room's assistant. {{tone}}"
+
+# Public bots, GitHub Discussions and RoboOMP live in `profiles:` and inherit none of the
+# messaging defaults above. See discord-public-example.yaml in this directory.
+profiles: []

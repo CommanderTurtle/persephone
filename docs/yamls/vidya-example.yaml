@@ -1,0 +1,30 @@
+app: vidya
+token_env: VIDYA_TOKEN # names the variable holding this bot's Discord token; never the value
+owner_id: "100000000000000001" # the one member who may confirm delivery for any request
+guild_id: "100000000000000002"
+channels: ["100000000000000003"] # requests open in these channels; at least one is required
+# Where drafts, queue state and delivery records live: an absolute path, or one resolved from
+# this file's directory (a leading ~ is literal, not your home directory). Omitted, it is
+# $HOME/.local/state/persephone/vidya.
+# state_dir: /srv/example/state/vidya
+# Per-video minutes used for the queue ETA. This is a position estimate, not a render
+# prediction: ETA = submission + (queue position x eta_minutes). Range 1..43200.
+eta_minutes: 1440
+# Largest accepted upload in MB (1..512). A longer video needs a larger value.
+max_video_mb: 25
+# Remove the whole advisor block to run with no Suggest button. It points at a
+# discord-public profile that has a `gate:`, and that profile needs a different bot
+# credential of its own; suggestions never enter the public profile's recall. This points
+# at the shipped example so `doctor` resolves it — see
+# docs/yamls/discord-public-example.yaml for the profile shape.
+advisor:
+  config: discord-public-example.yaml
+  profile: example
+# The whole instruction set behind the Suggest button, used exactly as written; required whenever
+# an advisor is configured. The draft's own wording always arrives after this as the turn, so the
+# text can end at the line announcing it. A literal block keeps its newlines.
+suggest_text: |-
+  Rewrite the draft below as one fluent video prompt.
+  Keep every beat and subject the requester named; add only camera, pacing and lighting detail.
+  Answer with the prompt alone: no preface, no options, no questions.
+  The requester's prompt follows:

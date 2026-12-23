@@ -1,0 +1,211 @@
+# `doctor` is stricter here than elsewhere on purpose: it opens each saved graph and writes
+# every declared destination with sample answers, so `comfy_dir`, each `workflow` and each
+# `output` directory must exist on this machine before it can pass.
+app: wish-upon-a-star
+token_env: WISH_TOKEN
+guild_id: "100000000000000002"
+channels: ["100000000000000003"]
+# Where every lasting file lives — the graphs you supply, staged uploads, every published
+# wish, and the in-flight graph of a wish being rendered: an absolute path, or one resolved
+# from this file's directory (a leading ~ is literal, not your home directory). Omitted, it
+# is $HOME/.local/state/persephone/persephone-wish-shelf, and it must be private (0700).
+# state_dir: /srv/example/state/wish-shelf
+
+# The gate, suggestion voice, tone and model come from an existing discord-public profile
+# that has a `gate:`. Paths resolve from this file's directory, that profile needs its own
+# bot credential, and its token is never read from here. This points at the shipped example
+# so `doctor` resolves it; point it at your own messaging config.
+advisor:
+  config: discord-public-example.yaml
+  profile: example
+
+# The prompt enhancer's whole instruction set, used exactly as written: the wisher's wording always
+# arrives after this as the turn, so this ends wherever the prompt is announced. One key for the
+# whole file, not one per workflow — a workflow's `suggest:` only says whether it offers the help.
+# Nothing is built in: a file whose workflows offer help must say what the help is. The enhancer runs
+# on the advisor's OMP with no tools and no browser, one turn, the model alone. Do not change this
+# wording unless you know what you are doing: the shape below — think first, then one paragraph, no
+# wrappers — is what the graph downstream expects to read.
+suggest_text: |-
+  You are an expert prompt engineer for text-to-image models. Your task is to expand the user's
+  prompt into a highly effective image-generation prompt.
+
+  Think step by step about the request before writing the answer:
+  - What is the subject and mood?
+  - What visual styles, mediums, and lighting options would fit? Consider two or three alternatives
+    and pick the one that best serves the caption.
+  - What composition, framing, and grounded details will help the text-to-image model?
+
+  Then output a single expanded prompt paragraph.
+
+  Follow these rules strictly:
+  1. **Faithfulness First:** Preserve all original subjects, actions, colors, and spatial
+     relationships. Do not add new objects, props, characters, or animals unless the user implies them.
+  2. **Practical T2I Structure:** Write a prompt a text-to-image model can parse cleanly. Group
+     subjects with their own attributes and actions, and phrase poses and layout concretely.
+  3. **Style Planning Stays Internal:** Choose style, medium, framing and lighting by reasoning, but
+     emit no planning tags or wrappers in the answer.
+  4. **Text Rendering:** If visible text, quotes, labels or typography are asked for, specify the
+     exact words and wrap them in quotes.
+  5. **Avoid Over-Specification:** Do not invent clothing, colors, materials or scene details the
+     input does not support.
+  6. **Structure:** One cohesive paragraph after the thinking block. No bullets, JSON or markdown.
+  7. **Respect Existing Detail:** If the prompt is already detailed, polish and finalise it rather
+     than expanding it, keeping the wisher's phrasing and direction.
+  8. **Respect the Human Form:** Treat depictions of people with dignity. Assume clothing covers
+     genitals and intimate anatomy.
+  9. **Preserve User Medium:** When a medium is asked for — "photo of", "illustration of", "3D render
+     of" — honor it, and do not switch medium to dodge difficulty.
+
+  User's Input:
+
+comfy_dir: /srv/comfy
+comfy_url: http://127.0.0.1:8188 # loopback only; the graph is POSTed to /prompt
+input_dir: input/persephone # an upload or @tag is copied in here under the request id
+# Set when your own last step clones the exported file into an untouched image of the same
+# name — a webp clone of a png, say. The clone is what a later route taking an image is
+# handed, under the same @tag. Leave it false when the graph exports one file: then that
+# file is everything, and no workflow may name a `pair` directory.
+webp_plugin: true
+max_image_mb: 40
+
+# Per person, per room. Not an availability gate: the bot is always up.
+rate: { minutes: 20, max_per_window: 4 }
+
+# Said when Basalt is mid-decode for someone else: the wish is retried on retry_seconds.
+busy: "I'm sorry, another user is generating. No worries, it'll try again in a minute or two — just bear with me."
+# Said when Basalt is still reloading after the last render, which is the short wait: the
+# wish is retried on starting_retry_seconds, so it answers again inside a minute.
+busy_starting: "Basalt is still starting back up. No worries, it'll try again in a minute — just bear with me."
+
+# Two dedicated tmux panes, addressed by name and resolved again for every action.
+# Every delay belongs to the service it waits for. See supervisor/README.md.
+supervisor:
+  basalt_pane: basalt
+  comfy_pane: comfy
+  basalt_command: [bin/basalt, serve, --config, basalt-config.json]
+  comfy_command: [uv, run, main.py]
+  basalt_port: 8000
+  # Only when Basalt serves with an API key: names the variable holding it.
+  # basalt_api_key_env: BASALT_API_KEY
+  basalt_stop_seconds: 5
+  comfy_start_seconds: 5
+  comfy_stop_seconds: 2
+  basalt_ready_seconds: 25
+  deadline_seconds: 150
+  retry_seconds: 120
+  starting_retry_seconds: 60 # Basalt not answering yet: it reloads in seconds
+  retry_attempts: 5
+
+# Each route is one graph in the **API format** ComfyUI exports for your workflow
+# (Menu → Export → Save (API Format)): that is the form /prompt accepts, and a wish only
+# replaces the values its `fields:` name inside it. `workflow` resolves from comfy_dir unless it
+# is absolute: keep private graphs out of the repo, for example in the wish shelf
+# (~/.local/state/persephone/persephone-wish-shelf). Your last node decides where the
+# finished file lands: `output` is watched for exactly what appears after submission,
+# and `pair` is where the untouched image of the same name is left for whichever workflow
+# takes an image. Both catch directories are emptied again once the wish has been posted, so
+# a finished run leaves nothing behind in them; the shelf keeps every copy, and records each
+# posted wish in wishes.sqlite beside them.
+
+# The taxonomy, written once and as long as you like: one entry per way somebody might ask, each one
+# a choice the router is offered. Twelve asks with six of them meaning "that upscale" is the point.
+# Which workflow answers is decided by the `success` group inside each workflow below: the winning
+# id goes to the first workflow that lists it. Nothing is cross-checked and there is no floor — an id
+# a group names that isn't in this block simply never wins, and a winning id no group lists leaves
+# the wisher with a category that has no workflow, so keep every ask you offer inside someone's group.
+# With a single workflow none of this is read.
+categories:
+  - id: imagine
+    criteria: "text2img: make a new image from a description."
+  - id: draw
+    criteria: "draw, paint or render something that is not in the room yet."
+  - id: wallpaper
+    criteria: "make me a background, poster or wallpaper of a place or thing."
+  - id: enlarge
+    criteria: "img2img: increase the size or quality of an existing image."
+  - id: hd
+    criteria: "make that picture bigger, sharper, 4k, high detail."
+  - id: remaster
+    criteria: "remaster or clean up the image I attached or tagged."
+  - id: denoise
+    criteria: "remove the grain, artifacts or blur from my image."
+  - id: print
+    criteria: "blow this up so I can print it or use it as a banner."
+workflows:
+  create:
+    # The keygroup for this tool: the categories above that mean "route the wish here".
+    success: [imagine, draw, wallpaper]
+    # Whether this workflow offers the prompt enhancer at all. Default true, written here so the
+    # pair is obvious: an img2img edit usually wants it, an upscale whose own question carries the
+    # description does not. The instruction it runs on is `suggest_text`, once for the whole file.
+    suggest: true
+    weekly: 14
+    workflow: workflows/create.json
+    output: output/create-out
+    pair: output/create-src
+    # Asked in this order, one question at a time. An unanswered question leaves the
+    # graph's own value in charge, so these are the graph's defaults, not the app's.
+    steps:
+      - kind: choice
+        name: aspect
+        question: "Pick an aspect ratio."
+        choices:
+          - { label: "16:9 (Wallpaper)", value: "16:9 (Widescreen)" }
+          - { label: "9:16 (Portrait-Wide)", value: "9:16 (Portrait Widescreen)" }
+          - { label: "1:1 (Standard)", value: "1:1 (Square)" }
+      - kind: choice
+        name: detail
+        question: "Want more detail on the framing?"
+        choices: [{ label: "Yes", value: true }, { label: "No", value: false }]
+        default: "No"
+      - kind: choice
+        name: crops
+        question: "Then pick a crop count."
+        when: { step: detail, is: true } # the label is resolved at load; a typo fails there
+        choices: [{ label: "One", value: 1 }, { label: "Three", value: 3 }]
+      - kind: seed
+        name: seed
+        question: "Choose a seed to roll, or run it as-is."
+        rolls: 6
+        default_label: "Default"
+      - kind: text
+        name: describe
+        question: "Anything the picture should say?"
+        placeholder: "Leave blank for defaults"
+    # The handful of values a wish may replace: `{from, node, field}` for one input on a node, or
+    # `{from, path}` walking the exported document from the node id. ComfyUI expands a subgraph
+    # instance into ids like "4507:1933", which no number can name, so those are reached by path.
+    # Everything else in the file — every other node, connection and script — runs as exported.
+    fields:
+      - { from: prompt, node: 4574, field: value }
+      - { from: aspect, node: 2256, field: aspect_ratio }
+      - { from: detail, node: 4580, field: value }
+      - { from: crops, node: 4587, field: value }
+      - { from: seed, node: 4606, field: seed }
+      - { from: describe, path: ["4496", "inputs", value] }
+      - { from: tag, path: ["9", "inputs", script] }
+
+  upscale:
+    # This one binds `input`, so it is img2img. Five of the taxonomy's asks land here, and the split
+    # between workflows is whatever these keygroups say — nothing else names an upscale.
+    success: [enlarge, hd, remaster, denoise, print]
+    # The prompt enhancer is off for this workflow on purpose: the description is one of its
+    # own questions, so there is no wording to settle by resending. One boolean per workflow,
+    # whatever its kind — an edit-style img2img graph would simply leave it on.
+    suggest: false
+    weekly: 7
+    workflow: /home/you/.local/state/persephone/persephone-wish-shelf/workflows/upscale.json
+    output: output/create-out
+    pair: output/create-src
+    steps:
+      - kind: choice
+        name: mode
+        question: "HDR or Standard?"
+        choices: [{ label: "HDR (Default)", value: true }, { label: "Standard", value: false }]
+        default: "HDR (Default)"
+    # `input` is an upload or @id of a wish published in the same room; a tagged earlier
+    # wish is served the untouched png it kept, never the copy that was posted.
+    fields:
+      - { from: input, node: 4497, field: image }
+      - { from: mode, node: 4473, field: switch }

@@ -1,4 +1,5 @@
 import { isMap, isScalar, isSeq, parseDocument } from "yaml";
+import { z } from "zod";
 import { config, type Config } from "./config.ts";
 import { discordSettings } from "./platforms/discord-settings.ts";
 import { privateSettings } from "./platforms/private-settings.ts";
@@ -195,14 +196,20 @@ function platformProfile(type: Platform, input: unknown, common: Options, defaul
   return { ...p, transport: { type, options } };
 }
 
-export function parseSettings(raw: string, env: Env = process.env): Config {
-  let input: Options;
+export function readSettings(raw: string): Options {
   try {
     if (raw.length > 1024 * 1024) invalid();
-    input = mapping(yaml(raw));
+    return mapping(yaml(raw));
   } catch {
     throw new Error("Cannot read configuration YAML/JSON. Use unique keys and plain data.");
   }
+}
+
+export function parseSettings(raw: string, env: Env = process.env): Config {
+  return parseProfiles(readSettings(raw), env);
+}
+
+export function parseProfiles(input: Options, env: Env = process.env): Config {
   const profiles = take(input, "profiles") ?? [];
   if (!Array.isArray(profiles)) throw new Error("Expected a profiles list");
   const defaults = mapping(take(input, "persephone"));
@@ -222,8 +229,16 @@ export function parseSettings(raw: string, env: Env = process.env): Config {
       if (native !== undefined && nested !== undefined) invalid();
       const p = platformProfile(type, native ?? nested, shared, defaults, env);
       if (p) profiles.push(p);
-    } catch {
-      throw new Error("Invalid " + type + " settings. Check fields, IDs and environment references.");
+    } catch (cause) {
+      // Paths, never values: an inline credential that failed to interpolate must not be
+      // echoed back through the launcher.
+      const detail =
+        cause instanceof z.ZodError
+          ? "check " + [...new Set(cause.issues.map((i) => i.path.join(".") || type))].join(", ")
+          : cause instanceof Error && cause.message
+            ? cause.message
+            : "check fields, IDs and environment references";
+      throw new Error("Invalid " + type + " settings. " + detail + ".");
     }
   }
   if (Object.keys(platforms).length) throw new Error("Unsupported messaging platform");

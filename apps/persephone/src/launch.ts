@@ -72,17 +72,23 @@ export function launch(p: Agent, m: Message, dir: string, tone: string, session?
   const model = session?.model ?? p.model;
   if (model) args.push("--model", model);
   let workspace: { id: string; explicitModel: boolean } | undefined;
-  if (p.kind === "personal" && !session?.ephemeral) {
+  // A session keys one OMP conversation, and it is keyed for any profile that supplies one. Personal
+  // profiles always supply one; so does every turn an app's advisor runs through a public profile, so
+  // the enhancer keeps talking with one person in one room instead of meeting their wording cold
+  // each time. OMP stores the transcript itself under this profile's state directory, beside the
+  // sqlite that already holds rate and cooldown state. The instruction of the moment rides in the
+  // session's own instructions, never in the key: a reworded instruction must not start a new
+  // conversation, and a profile's persona must not churn one.
+  const store = p.kind === "personal" && p.sessionStore === "workspace";
+  if ((p.kind === "personal" || session) && !session?.ephemeral) {
     const h = digest(
       p.id,
-      p.transport,
-      p.access,
-      p.cwd,
+      ...(p.kind === "personal" ? [p.transport, p.access, p.cwd] : []),
       p.model,
       p.persona,
       conversation(m, p),
       ...(session ? [session.generation] : []),
-      ...(p.sessionStore === "workspace" ? ["workspace", dir] : []),
+      ...(store ? ["workspace", dir] : []),
     );
     const uuid = [
       h.slice(0, 8),
@@ -91,7 +97,7 @@ export function launch(p: Agent, m: Message, dir: string, tone: string, session?
       "a" + h.slice(17, 20),
       h.slice(20, 32),
     ].join("-");
-    if (p.sessionStore === "workspace") {
+    if (store) {
       // A CLI resume by ID may follow another project. Bind only inside OMP's actual cwd store via RPC.
       workspace = { id: uuid, explicitModel: !!model };
       args.push("--session-id", randomUUID());

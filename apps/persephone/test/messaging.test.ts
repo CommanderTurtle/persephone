@@ -4,8 +4,8 @@ import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { HANG_DEADLINE_MS } from "../../gateway/test/test-support.ts";
 import { parseSettings } from "../src/settings.ts";
-import { admitted, conversation, type Personal } from "../src/config.ts";
-import { review } from "../src/setup.ts";
+import { admitted, conversation, type Agent, type Personal } from "../src/config.ts";
+import { check, review } from "../src/setup.ts";
 import { Pairing } from "../src/pairing.ts";
 import { Gateway } from "../src/gateway.ts";
 import { launch } from "../src/launch.ts";
@@ -325,3 +325,28 @@ test(
   },
   2 * HANG_DEADLINE_MS,
 );
+
+// A missing shelf names itself. An anonymous ENOENT carries a `code`, so the CLI prints its
+// generic hint and the operator cannot tell which of several shelves a typo, a relative path
+// or an unexpanded ~ actually pointed at.
+test("doctor reports which shelf is missing", () => {
+  if (!Bun.which("rg")) return; // a shelf needs ripgrep, and that is reported before paths
+  process.env.PERSEPHONE_SHELF_DIAG_TEST = "x";
+  using t = temp();
+  const shelf = join(t.dir, "absent");
+  const profile = parseSettings(
+    `profiles:
+  - id: public
+    kind: discord-public
+    discord: { tokenEnv: PERSEPHONE_SHELF_DIAG_TEST, guilds: ["1"] }
+    rooms: ["2"]
+    shelves: { notes: ${shelf} }`,
+  ).profiles[0] as Agent;
+  try {
+    expect(() => check(profile, join(t.dir, "state"), join(t.dir, "config.yaml"))).toThrow(
+      "Missing shelves.notes: " + shelf,
+    );
+  } finally {
+    delete process.env.PERSEPHONE_SHELF_DIAG_TEST;
+  }
+});

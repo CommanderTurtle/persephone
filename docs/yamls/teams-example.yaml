@@ -1,0 +1,57 @@
+# One personal Microsoft Teams bot, every supported setting, nothing personal.
+#
+#   bun run persephone --config docs/yamls/teams-example.yaml plan teams
+#   bun run persephone --config docs/yamls/teams-example.yaml serve teams
+#
+# Requires: export TEAMS_CLIENT_SECRET=… (the Bot Framework client secret). The application
+# (client) ID and tenant ID are not secrets, so they are written here; either may also come
+# from TEAMS_CLIENT_ID / TEAMS_TENANT_ID. Inbound needs a publicly reachable HTTPS endpoint
+# forwarded to `host`:`port`; the Bot Framework Service URL is contacted on delivery only.
+# Flags also arrive as TEAMS_<UPPERCASE_NAME>, and a non-empty environment value wins.
+# See apps/persephone/docs/teams-flags.md and apps/persephone/docs/messaging.md.
+
+persephone:
+  cwd: /srv/example/workspace
+  access: chat
+  sessionStore: workspace
+  persona: "You are Persephone. {{tone}}"
+  timeout: 180
+  cooldown: 60
+  concurrency: 2
+
+platforms:
+  teams:
+    enabled: true
+    client_id: 00000000-0000-4000-8000-000000000001 # the Azure AD app (client) ID
+    tenant_id: 00000000-0000-4000-8000-000000000002 # the tenant the bot is installed in
+    client_secret: ${TEAMS_CLIENT_SECRET} # names a variable; never the value
+    host: 127.0.0.1 # where the webhook listener binds; localhost maps to 127.0.0.1
+    port: 3978
+    service_url: https://smba.trafficmanager.net/teams/ # the Bot Framework delivery endpoint
+    allowed_users: ["00000000-0000-4000-8000-000000000003"] # AAD user object IDs, not names
+    allowed_channels: [] # conversation IDs; empty admits any channel an admitted user is in
+    direct: true
+    unauthorized_dm_behavior: pair
+    unauthorized_dm_decline_message: "I only answer people on my list."
+    allow_all_users: false # true admits any user in an installed tenant
+    require_mention: true # a channel message needs a bot mention
+    typing_indicator: true # best-effort typing before the first chunk
+    reply_to_mode: first # off | first | all; a threaded reply can fail with HTTP 400
+    # Home delivery for `bun run persephone send teams`: a conversation ID.
+    home_channel: "19:example@thread.tacv2"
+    group_sessions_per_user: true
+    thread_sessions_per_user: false
+    reset_triggers: [/new, /reset]
+    busy_input_mode: queue
+    allow_admin_from: []
+    group_allow_admin_from: []
+    user_allowed_commands: []
+    group_user_allowed_commands: [status, usage]
+    group_allow_from: []
+    channel_prompts: {}
+    personalities:
+      brief: "Lead with the conclusion. Keep it to a paragraph."
+    models: [local/small, local/large]
+    allow_silence: false
+
+profiles: []

@@ -1,7 +1,17 @@
 # Messaging profiles
 
-Use [the five-platform example](../examples/messaging.yaml) as a menu. Enable a
+Use [the five-platform example](../../../docs/yamls/messaging-example.yaml) as a menu. Enable a
 platform, supply its credentials in the environment and run it by name.
+
+One file per platform, every setting that platform reads, each checked by
+`bun run check:examples`: [Discord personal](../../../docs/yamls/discord-personal-example.yaml) ·
+[Discord public bot](../../../docs/yamls/discord-public-example.yaml) ·
+[Slack](../../../docs/yamls/slack-example.yaml) · [Signal](../../../docs/yamls/signal-example.yaml) ·
+[Teams](../../../docs/yamls/teams-example.yaml) · [BlueBubbles](../../../docs/yamls/bluebubbles-example.yaml).
+
+Point `--config` at a [manifest](../../../docs/yamls/manifest-example.json) instead of one file and it
+starts every enabled service the manifest lists — messaging profiles and standalone Discord apps
+alike — in one process, with `serve NAME` picking a subset.
 You can use the familiar [Hermes messaging](https://hermesagent.com/docs/user-guide/messaging)
 blocks without installing Hermes. This is a messaging configuration, **not** an
 importer for an entire Hermes home directory, plugins or sessions.

@@ -4,9 +4,11 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { agent } from "./agent.ts";
+import { prepare, runApp, type AppHandle } from "./apps.ts";
+import { readManifest } from "./manifest.ts";
 import { stringify } from "yaml";
 import { Pairing } from "./pairing.ts";
-import { parseSettings } from "./settings.ts";
+import { parseProfiles, readSettings } from "./settings.ts";
 import { secret, type Profile } from "./config.ts";
 import { Gateway, split } from "./gateway.ts";
 import { checkOmp } from "./launch.ts";
@@ -26,7 +28,9 @@ const help = [
   "  pairing approve ID CODE | pairing revoke ID FINGERPRINT",
   "  send ID              deliver stdin to configured home_channel",
   "  setup PROFILE        prepare one RoboOMP Compose file (never pulls or starts)",
-  "  serve PROFILE ...    run only the listed connectors until Ctrl+C",
+  "  serve [NAME ...]     run the listed services, or every enabled one, until Ctrl+C",
+  "  --config APP.yml serve   start one standalone Discord app (plan or doctor to check)",
+  "  --config MANIFEST.json   serve every enabled service the manifest lists; NAME picks some",
   "  web [--dev-localhost] run the separate OMP Sessions web gateway; see web --help",
   "",
   "Examples: persephone plan helper   |   persephone serve personal helper",
@@ -118,12 +122,18 @@ export function explain(p: Profile, root: string) {
   };
 }
 
-async function serve(selected: Profile[], root: string, omp: string) {
+async function serve(selected: Profile[], root: string, omp: string, apps: AppHandle[] = []) {
   const stop = new AbortController();
   const halt = () => stop.abort();
   process.once("SIGINT", halt);
   process.once("SIGTERM", halt);
-  const tasks = selected.map(async (p) => {
+  const idle = () =>
+    new Promise<void>((done) => {
+      if (stop.signal.aborted) return done();
+      stop.signal.addEventListener("abort", () => done(), { once: true });
+    });
+  const tasks = [
+    ...selected.map(async (p) => {
     try {
       if (p.kind === "robomp") return await runRobo(p.id, p.options, root, stop.signal);
       const io = transport(p, secret);
@@ -143,8 +153,25 @@ async function serve(selected: Profile[], root: string, omp: string) {
         process.exitCode = 1;
         halt();
       }
-    }
-  });
+      }
+    }),
+    ...apps.map(async (a) => {
+      try {
+        const close = await a.start();
+        console.log(a.name + " ready. Ctrl+C to stop.");
+        await idle();
+        await close();
+      } catch (e) {
+        if (!stop.signal.aborted) {
+          // The application's own message already says what to check; adding the gateway's
+          // guidance on top only repeats it behind a doubled period.
+          console.error(a.name + ": stopped unexpectedly (" + (e instanceof Error ? e.message : String(e)) + ").");
+          process.exitCode = 1;
+          halt();
+        }
+      }
+    }),
+  ];
   await Promise.all(tasks);
   process.off("SIGINT", halt);
   process.off("SIGTERM", halt);
@@ -259,8 +286,7 @@ export async function main(argv: string[]) {
   if (
     !["list", "plan", "doctor", "setup", "serve", "pairing", "send"].includes(command) ||
     (command !== "pairing" && new Set(names).size !== names.length) ||
-    (["setup", "send"].includes(command) && names.length !== 1) ||
-    (command === "serve" && !names.length)
+    (["setup", "send"].includes(command) && names.length !== 1)
   )
     throw new Error("Invalid command or profile selection; see --help");
   let raw: string;
@@ -269,17 +295,113 @@ export async function main(argv: string[]) {
   } catch {
     throw new Error("Cannot read configuration file");
   }
-  const { profiles, omp, root = join(homedir(), ".local/state/persephone") } = parseSettings(raw);
+  const settings = readSettings(raw);
+  if (Object.hasOwn(settings, "app")) return runApp(settings, dirname(path), command, names);
+  if (Object.hasOwn(settings, "services")) return runManifest(settings, path, command, names);
+  const { profiles, omp, root = join(homedir(), ".local/state/persephone") } = parseProfiles(settings);
+  await run(
+    profiles.map((profile) => ({ profile, file: path })),
+    root,
+    omp,
+    command,
+    names,
+  );
+}
+// A manifest names the services this machine serves and points at the file that defines each.
+// Profile documents merge into one profile set, so the rules about unique ids, unique Discord
+// credentials and one state root keep holding across files; an `app:` document joins as a service
+// addressable by the name the manifest gave it. `enabled: false` leaves a service out of every
+// command, which is how a bot sits out a day without its configuration moving.
+async function runManifest(settings: Record<string, unknown>, file: string, command: string, names: string[]) {
+  const manifest = readManifest(settings, file);
+  const sources: { profile: Profile; file: string }[] = [];
+  const apps: AppHandle[] = [];
+  const claimed = new Map<string, string>();
+  const claim = (id: string, owner: string) => {
+    const prior = claimed.get(id);
+    // A service may carry the name of the profile inside its own file; only a second owner is a
+    // collision, since `serve NAME` would then have two things to start.
+    if (prior && prior !== owner) throw new Error(owner + ": " + id + " is already used by " + prior);
+    claimed.set(id, owner);
+  };
+  let root = manifest.root;
+  let omp = manifest.omp;
+  for (const service of manifest.services) {
+    claim(service.name, service.name);
+    if (!service.enabled) continue;
+    let text: string;
+    try {
+      text = readFileSync(service.path, "utf8");
+    } catch {
+      throw new Error(service.name + ": cannot read " + service.path);
+    }
+    const document = readSettings(text);
+    if (Object.hasOwn(document, "services"))
+      throw new Error(service.name + ": a manifest cannot list another manifest");
+    if (Object.hasOwn(document, "app")) {
+      apps.push(await prepare(document, dirname(service.path), service.name));
+      continue;
+    }
+    const parsed = parseProfiles(document);
+    if (parsed.root) {
+      if (root && root !== parsed.root)
+        throw new Error(
+          service.name + ": services served together need one state root (" + root + " and " + parsed.root + ")",
+        );
+      root = parsed.root;
+    }
+    // Compare declarations, never defaults: parseProfiles answers "omp" for a file that never
+    // mentions the key, so a custom OMP beside a file that omits it would look like a conflict.
+    if (Object.hasOwn(document, "omp")) {
+      if (omp !== "omp" && omp !== parsed.omp)
+        throw new Error(
+          service.name + ": services served together need one OMP command (" + omp + " and " + parsed.omp + ")",
+        );
+      omp = parsed.omp;
+    }
+    for (const profile of parsed.profiles) {
+      claim(profile.id, service.name);
+      sources.push({ profile, file: service.path });
+    }
+  }
+  await run(sources, root ?? join(homedir(), ".local/state/persephone"), omp, command, names, apps);
+}
+
+// Messaging profiles and Discord applications are services here: a name on the command line picks
+// from either, and one service failing stops the rest the way one profile already does today.
+async function run(
+  sources: { profile: Profile; file: string }[],
+  root: string,
+  omp: string,
+  command: string,
+  names: string[],
+  apps: AppHandle[] = [],
+) {
+  const profiles = sources.map((s) => s.profile);
+  const ids = new Set([...profiles.map((p) => p.id), ...apps.map((a) => a.name)]);
+  if (names.length && !names.every((n) => ids.has(n))) throw new Error("Unknown profile");
+  const picked = names.length ? sources.filter((s) => names.includes(s.profile.id)) : sources;
+  const selected = picked.map((s) => s.profile);
+  const chosen = names.length ? apps.filter((a) => names.includes(a.name)) : apps;
+  if (command === "serve" && !selected.length && !chosen.length)
+    throw new Error("Invalid command or profile selection; see --help");
   const workers = review(profiles, root);
   if (command === "pairing") return pairing(root, profiles, names);
-  const selected = names.length ? profiles.filter((p) => names.includes(p.id)) : profiles;
-  if (names.length && selected.length !== names.length) throw new Error("Unknown profile");
+  if (["send", "setup"].includes(command) && !selected.length)
+    throw new Error(command + " needs a messaging profile, not a Discord application");
   if (command === "send") return deliver(selected[0]!);
-  if (command === "list") return selected.forEach((p) => console.log(p.id + "\t" + p.kind));
+  if (command === "list") {
+    selected.forEach((p) => console.log(p.id + "\t" + p.kind));
+    chosen.forEach((a) => console.log(a.name + "\tapp:" + a.app));
+    return;
+  }
   if (command === "plan")
     return console.log(
       JSON.stringify(
-        selected.map((p) => explain(p, root)),
+        [
+          ...selected.map((p) => explain(p, root)),
+          ...chosen.map((a) => ({ id: a.name, kind: "app", app: a.app })),
+        ],
         null,
         2,
       ),
@@ -292,9 +414,9 @@ export async function main(argv: string[]) {
   }
   checkWorkers(names.length ? workers.filter((w) => names.includes(w.id)) : workers, command === "serve");
   const tokens = new Set<string>();
-  for (const p of selected) {
+  for (const { profile: p, file } of picked) {
     if (p.kind === "robomp") continue;
-    check(p, root, path);
+    check(p, root, file);
     const bot =
       p.kind === "discord-public"
         ? p.discord
@@ -307,11 +429,15 @@ export async function main(argv: string[]) {
       tokens.add(token);
     }
   }
+  chosen.forEach((a) => a.doctor());
   if (selected.some((p) => p.kind !== "robomp")) console.log("OMP " + checkOmp(omp));
   if (command === "doctor") return console.log("Local prerequisites OK. No connections attempted.");
-  console.log("Starting " + selected.map((p) => p.id).join(", ") + "; Ctrl+C to stop.");
-  await serve(selected, root, omp);
+  console.log(
+    "Starting " + [...selected.map((p) => p.id), ...chosen.map((a) => a.name)].join(", ") + "; Ctrl+C to stop.",
+  );
+  await serve(selected, root, omp, chosen);
 }
+
 if (import.meta.main) {
   if (process.platform !== "win32") process.umask(0o077);
   main(process.argv.slice(2)).catch((error) => {

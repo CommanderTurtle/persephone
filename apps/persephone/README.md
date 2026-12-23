@@ -5,9 +5,39 @@ Run named messaging agents on an existing OMP installation. The optional
 interactive sessions, forwards collaboration links, installs OMP, modifies
 its settings or provisions LSPs, agents or worktrees.
 
+## Standalone Discord apps
+
+Each runs independently with its own bot token and an `app:` YAML file:
+[Countku](../programmatic/countkusbot/README.md), [Haikusbot](../programmatic/haikusbot/README.md),
+[Vidya](../ai/vidya/README.md) and [Wish upon a star](../ai/wish-upon-a-star/README.md).
+Run `bun install --frozen-lockfile` from the repository root, then
+`bun run persephone --config /path/to/app.yml serve`. Use `plan` to check the
+schema without secrets or login. Only AI suggestions require OMP.
+
+Serving an app beside your chat profiles takes a manifest instead of a second process: point
+`--config` at a JSON file that names each service and points at the file that defines it.
+
+```json
+{
+  "services": [
+    { "name": "turtlebot", "config": "turtlebot.yaml" },
+    { "name": "wish", "config": "wish.yaml", "enabled": false }
+  ]
+}
+```
+
+`serve` starts every enabled service and one Ctrl+C stops them; a name picks a subset, whether it
+names a profile or a manifest service (`serve turtlebot wish`). `list`, `plan` and `doctor` reach
+both kinds, so `doctor` reports which files it found before you restart anything. Configuration
+paths resolve from the manifest's own directory, profile ids stay unique across the files, and
+services served together share one state root and one OMP command. `enabled: false` keeps an entry
+configured but out of every command, which is how a bot sits out a day. The shape ships as
+[docs/yamls/manifest-example.json](../../docs/yamls/manifest-example.json).
+
 ## First private bot
 
-[Messaging YAML, commands and migration](docs/messaging.md) · [Five-platform example](examples/messaging.yaml)
+[Messaging YAML, commands and migration](docs/messaging.md) · [Five-platform example](../../docs/yamls/messaging-example.yaml) ·
+[one file per platform, every setting](docs/messaging.md#messaging-profiles)
 
 From the repository root, with Bun, a Discord application and **OMP 19.6.1+** on PATH:
 
@@ -110,16 +140,16 @@ undo writes or revoke work already dispatched to another service.
 
 ### Discord public
 
-See [examples/public.json](examples/public.json). Merge its profile into your
-config, replace IDs and paths, and **remove** the optional `gate`, `shelves`,
-`memoryDays`, `cards`, `drawings`, `mcp` or `limit` you don't need. The example deliberately opts
-in to seven days of channel memory. Use a separate application and bot token
-for each profile. For example:
+See [docs/yamls/discord-public-example.yaml](../../docs/yamls/discord-public-example.yaml). Merge its
+profile into your config, replace IDs and paths, and **remove** the optional `gate`, `shelves`,
+`memoryDays`, `cards`, `drawings`, `mcp`, `computer` or `limit` you don't need. The example
+deliberately opts in to thirty days of channel memory and a guest desktop. Use a separate
+application and bot token for each profile. For example:
 
 ```sh
-bun run persephone --config apps/persephone/examples/public.json plan lounge
-bun run persephone doctor discord lounge
-bun run persephone serve discord lounge
+bun run persephone --config docs/yamls/discord-public-example.yaml plan example
+bun run persephone --config docs/yamls/discord-public-example.yaml doctor example
+bun run persephone --config docs/yamls/discord-public-example.yaml serve example
 ```
 
 Grant View Channel and Send Messages, plus Read Message History for referenced

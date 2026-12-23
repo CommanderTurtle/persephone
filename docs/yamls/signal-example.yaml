@@ -1,0 +1,61 @@
+# One personal Signal bot, every supported setting, nothing personal.
+#
+#   bun run persephone --config docs/yamls/signal-example.yaml plan signal
+#   bun run persephone --config docs/yamls/signal-example.yaml serve signal
+#
+# Requires: export SIGNAL_ACCOUNT=+15555550100 and SIGNAL_HTTP_URL=http://127.0.0.1:8080,
+# with signal-cli running in HTTP daemon mode (the URL defaults to that loopback port).
+# Authorize E.164 numbers or Signal UUIDs; quote numbers so YAML keeps the leading plus.
+# Flags also arrive as SIGNAL_<UPPERCASE_NAME>, and a non-empty environment value wins.
+# See apps/persephone/docs/private-flags.md and apps/persephone/docs/messaging.md.
+
+persephone:
+  cwd: /srv/example/workspace
+  access: chat
+  sessionStore: workspace
+  persona: "You are Persephone. {{tone}}"
+  timeout: 180
+  cooldown: 60
+  concurrency: 2
+
+platforms:
+  signal:
+    enabled: true
+    account: "+15555550100" # the sending number; SIGNAL_ACCOUNT
+    http_url: http://127.0.0.1:8080 # the signal-cli daemon; SIGNAL_HTTP_URL
+    # account_uuid: 00000000-0000-4000-8000-000000000001 # only with UUID-only mentions
+    allowed_users: ["+15555550101"]
+    allowed_channels: [] # Signal groups, as IDs or group:<id>; a group filter is required too
+    # Groups stay closed until listed here. "*" enables every group for an admitted sender.
+    group_allowed_users: ["+15555550101"]
+    direct: true
+    unauthorized_dm_behavior: pair
+    unauthorized_dm_decline_message: "I only answer people who are on my list."
+    require_mention: false # Signal recognizes the account's number or a native mention
+    ignore_stories: true # stories are never answered
+    typing_indicator: true
+    reactions: true
+    reply_to_mode: first # off | first | all, for quote replies
+    # Home delivery for `bun run persephone send signal`: an E.164 number, a UUID, or
+    # group:<groupId>. Never a group-membership guess.
+    home_channel: "+15555550101"
+    group_sessions_per_user: true
+    thread_sessions_per_user: false
+    reset_triggers: [/new, /reset]
+    busy_input_mode: queue
+    allow_admin_from: []
+    group_allow_admin_from: []
+    user_allowed_commands: []
+    group_user_allowed_commands: [status, usage]
+    group_allow_from: []
+    channel_overrides:
+      "group:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=":
+        model: local/small
+        system_prompt: "Keep group replies brief. {{tone}}"
+    channel_prompts: {}
+    personalities:
+      brief: "Lead with the conclusion. Keep it to a paragraph."
+    models: [local/small, local/large]
+    allow_silence: false
+
+profiles: []

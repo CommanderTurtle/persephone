@@ -1,0 +1,91 @@
+# One personal Slack bot, every supported setting, nothing personal.
+#
+#   bun run persephone --config docs/yamls/slack-example.yaml plan slack
+#   bun run persephone --config docs/yamls/slack-example.yaml serve slack
+#
+# Requires: export SLACK_APP_TOKEN=… (Socket Mode) and SLACK_BOT_TOKEN=…. Subscribe the app
+# to the `message.*` and `app_mention` events. A credential field names a variable with
+# ${NAME}; it never holds the value. Every flag below may also arrive as
+# SLACK_<UPPERCASE_NAME>; a non-empty environment value beats YAML.
+# See apps/persephone/docs/private-flags.md and apps/persephone/docs/messaging.md.
+
+persephone:
+  cwd: /srv/example/workspace
+  access: chat # a gate may only reduce this
+  sessionStore: workspace
+  persona: "You are Persephone. {{tone}}"
+  timeout: 180
+  cooldown: 60
+  concurrency: 2
+
+platforms:
+  slack:
+    enabled: true
+    app_token: ${SLACK_APP_TOKEN}
+    bot_token: ${SLACK_BOT_TOKEN}
+    allowed_users: ["U01234567"] # Slack user IDs, not display names
+    allowed_channels: ["C01234567"] # groups only; DMs follow the pairing rules below
+    direct: true
+    # Unknown DMs: pair (default, a one-use code), ignore, or decline once per day.
+    unauthorized_dm_behavior: pair
+    unauthorized_dm_decline_message: "Ask me in a channel I'm installed in."
+    # Addressing. DMs never need a mention; a channel message needs one, or a matching alias.
+    require_mention: true
+    mention_patterns: ['\bpersephone\b'] # administrator-authored, case-insensitive, bounded
+    free_response_channels: ["C02234567"] # answer without a mention here
+    require_mention_channels: [] # override free response for these
+    ignored_channels: [] # skip even on mention; beats free response
+    strict_mention: false # suppress automatic follow-ups in unaddressed traffic
+    thread_require_mention: false # require a mention in every thread, free-response too
+    ignore_other_user_mentions: false # skip messages aimed at somebody else
+    disable_dms: false
+    thread_followup_silence: false # allow a silent answer on an unaddressed thread follow-up
+    # Bots. Keep this at none unless a loop is impossible.
+    allow_bots: none # none | mentions | all
+    api_human_users: [] # user IDs whose posts use the human path
+    # Delivery shape.
+    reply_in_thread: true # channel answers open or join a thread
+    dm_top_level_threads_as_sessions: true # a top-level DM thread is its own conversation
+    reply_to_mode: first # off | first | all
+    reply_broadcast: false # broadcast only the first channel chunk, when opted in
+    reactions: true # progress reactions on mentions and DMs
+    reaction_triggers: true # true accepts any emoji on bot posts; a list names them
+    typing_indicator: true # needs the assistant:write scope
+    typing_status_text: "is thinking..."
+    assistant_thread_titles: true # title the first admitted DM thread
+    suggested_prompts: # up to four, shown on that first DM
+      - title: Summarize the room
+        message: "Summarize what this channel decided today."
+    unfurl_links: true # false suppresses link previews
+    unfurl_media: true
+    rich_blocks: false # Block Kit headings, dividers, lists, code and one table
+    # Home delivery for `bun run persephone send slack`: a channel ID, optionally a thread.
+    home_channel:
+      chat_id: "C01234567"
+    # Conversation shape.
+    group_sessions_per_user: true
+    thread_sessions_per_user: false
+    reset_triggers: [/new, /reset]
+    busy_input_mode: queue # queue | steer | interrupt
+    # Command permissions. Empty admin lists leave commands open to every admitted sender.
+    allow_admin_from: []
+    group_allow_admin_from: []
+    user_allowed_commands: [] # DMs; falls back to the group list when empty
+    group_user_allowed_commands: [status, usage]
+    group_allow_from: [] # replaces sender admission in channels, not DMs
+    # Channel settings resolve by thread, then parent channel. A system prompt replaces the
+    # persona; channel_prompts adds guidance beside it.
+    channel_overrides:
+      "C02234567":
+        model: local/small
+        provider: ollama
+        system_prompt: "You are the studio's assistant. {{tone}}"
+        allow_silence: true
+    channel_prompts:
+      "C01234567": "Keep replies short here."
+    personalities:
+      brief: "Lead with the conclusion. Keep it to a paragraph."
+    models: [local/small, local/large]
+    allow_silence: false
+
+profiles: []

@@ -2917,3 +2917,14 @@ Personal messenger admission, command permissions and System One classification 
 independent. Explicitly selected gated participants cannot inherit the operator's
 thread or stop it, even when both use the same tool tier. Category nudges in
 personal chats run without history or tools. The public bot keeps its own policy.
+
+## Standalone Discord apps
+
+An explicit `app:` selects one [Discord app](../apps/persephone/README.md#standalone-discord-apps)
+instead of opening messaging profiles. Separate Discord identities own their
+own state. Suggestions reuse a public profile's authorization, System One
+policy and tool-free OMP launch without touching its channel archive. Only
+Wish's standalone worker can coordinate its two operator-designated service
+panes. It takes fixed service argv from trusted local configuration; no user
+or model text becomes terminal input. Neither app exposes an HTTP endpoint
+or receives a collaboration capability.

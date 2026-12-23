@@ -74,7 +74,7 @@ On integration weight: this is about as light as that feature set gets — no DB
 ### Running `discord-public` without the guest (computer)
 
 `computer` is optional on a public profile (`config.ts`). With the key absent, `agent.ts` never builds a `Desktop` channel: no container, no httpd bridge, no machine beyond this one. What remains is the shelf (`shelves` → `_read` / `_search` / `_recall`), channel memory (`memoryDays` → dated files under `agent.<id>/archive/`, granted as the reserved `discord` root) and the presentation tools you opt into
- — `reactions` on by default, `cards` and `drawings` off — and each of those renders on the CLI side, never in a guest. `persephone plan` prints `computer: false` for such a profile, which is the shape [examples/public.json](apps/persephone/examples/public.json) ships.
+ — `reactions` on by default, `cards` and `drawings` off — and each of those renders on the CLI side, never in a guest. `persephone plan` prints `computer: false` for a public profile that leaves the key out.
 
 Both drivers are explicit opt-ins too: `docker` needs the literal `allowGuestExecution: true` plus `image`, `network: none | persephone-*` and `runsc`, and `omarchy` needs an absolute `bridge` path to the httpd connector. The key alone implies nothing; `persephone doctor` is what proves the container image or the bridge endpoint is reachable.
 
@@ -236,7 +236,7 @@ to expose. **Native tools run with your account's authority.** A working directo
 is not a sandbox.
 
 [Messaging YAML and migration](apps/persephone/docs/messaging.md) ·
-[Five-platform example](apps/persephone/examples/messaging.yaml) ·
+[Five-platform example](docs/yamls/messaging-example.yaml) ·
 [Permissions and operations](apps/persephone/README.md)
 
 ![Persephone statue](https://huggingface.co/sHEL1562/shelling/resolve/main/src/persephone-statue.jpg)

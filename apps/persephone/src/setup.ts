@@ -71,17 +71,25 @@ export function check(p: Agent, root: string, configFile: string) {
     if (p.computer.driver === "omarchy" && !Bun.which(p.computer.bridge))
       throw new Error("Missing Omarchy VM launcher");
   }
-  const paths =
-    p.kind === "personal" ? [p.cwd] : p.kind === "discussions" ? [p.tree] : Object.values(p.shelves);
+  const paths: [string, string][] =
+    p.kind === "personal"
+      ? [["working directory", p.cwd]]
+      : p.kind === "discussions"
+        ? [["tree", p.tree]]
+        : Object.entries(p.shelves).map(([name, path]) => ["shelves." + name, path]);
   if (
     p.kind !== "personal" &&
     (paths.length || (p.kind === "discord-public" && p.memoryDays)) &&
     !Bun.which("rg")
   )
     throw new Error("Install ripgrep for shelf search");
-  for (const path of paths) {
-    if (!lstatSync(path).isDirectory() || relative(path, realpathSync(path)))
-      throw new Error("Bad working directory or shelf");
+  for (const [field, path] of paths) {
+    // Name what is missing. A bare ENOENT out of lstatSync carries a `code`, so the CLI prints
+    // its generic hint and the operator is left guessing which of several shelves a relative
+    // path, a typo or an unexpanded ~ actually pointed at.
+    if (!lstatSync(path, { throwIfNoEntry: false })?.isDirectory())
+      throw new Error("Missing " + field + ": " + path);
+    if (relative(path, realpathSync(path))) throw new Error("Bad working directory or shelf");
     if (
       p.kind !== "personal" &&
       (inside(path, root) ||

@@ -1,3 +1,15 @@
 # Check out LF on every OS. Tests parse tracked text line by line and the web build hashes it, so a
 # CRLF checkout (Git for Windows' default) fails both and changes the built asset names.
 * text=auto eol=lf
+
+# Opaque assets stay out of the text filter: the web build hashes them, so a mis-detection as text
+# would rewrite their bytes and rename every artifact it produces.
+*.woff2 binary
+*.png binary
+*.gif binary
+
+# There is no file-mode attribute, so these tracked-0755 entrypoints cannot be pinned here:
+# apps/gateway/src/cli.ts, apps/persephone/src/cli.ts, apps/persephone/guest/omarchy-session.sh,
+# apps/persephone/guest/omarchy-vm.sh. A working tree on a filesystem with no exec bit (NTFS, a WSL
+# drvfs mount) reports them as 0644, and a broad `git add` there commits 100644 and drops the bit.
+# Run `git config core.fileMode false` on such a machine so the mode in the index wins.

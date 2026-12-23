@@ -1,0 +1,61 @@
+# One personal BlueBubbles (iMessage) bot, every supported setting, nothing personal.
+#
+#   bun run persephone --config docs/yamls/bluebubbles-example.yaml plan bluebubbles
+#   bun run persephone --config docs/yamls/bluebubbles-example.yaml serve bluebubbles
+#
+# Requires: export BLUEBUBBLES_PASSWORD=… on the BlueBubbles server, and its server URL
+# (BLUEBUBBLES_SERVER_URL or `server_url` below). Incoming messages arrive either by webhook
+# pushed to this process, or by polling when `inbound: poll`; a remote Mac uses an HTTPS
+# origin, and polling needs no incoming port. Quotes and read receipts need the Private API.
+# Flags also arrive as BLUEBUBBLES_<UPPERCASE_NAME>; a non-empty environment value wins.
+# See apps/persephone/docs/private-flags.md and apps/persephone/docs/messaging.md.
+
+persephone:
+  cwd: /srv/example/workspace
+  access: chat
+  sessionStore: workspace
+  persona: "You are Persephone. {{tone}}"
+  timeout: 180
+  cooldown: 60
+  concurrency: 2
+
+platforms:
+  bluebubbles:
+    enabled: true
+    server_url: http://127.0.0.1:1234 # the BlueBubbles server; BLUEBUBBLES_SERVER_URL
+    password: ${BLUEBUBBLES_PASSWORD} # names a variable; never the value
+    allowed_users: ["+15555550101"] # phone numbers, email addresses or chat GUIDs
+    allowed_channels: [] # chat GUIDs; a group needs its GUID here
+    direct: true
+    unauthorized_dm_behavior: pair
+    unauthorized_dm_decline_message: "I only answer people I know."
+    # Addressing in groups. Off by default: an addressed message is enough.
+    require_mention: false
+    mention_patterns: ['(?<![\w@])@?persephone\b[,:\-]?'] # only read when require_mention is on
+    send_read_receipts: true # needs the Private API helper connected
+    typing_indicator: true # needs the Private API helper connected
+    reply_to_mode: first # off | first | all; quotes need the Private API
+    # Incoming delivery: a webhook push (default when this process is reachable) or polling.
+    inbound: webhook # webhook | poll
+    webhook_host: 127.0.0.1 # where the webhook listener binds
+    webhook_port: 8645
+    webhook_path: /bluebubbles-webhook # register this exact path on the BlueBubbles server
+    # Home delivery for `bun run persephone send bluebubbles`: an exact chat GUID or a direct
+    # phone/email address. Never a group-membership guess.
+    home_channel: "+15555550101"
+    group_sessions_per_user: true
+    thread_sessions_per_user: false
+    reset_triggers: [/new, /reset]
+    busy_input_mode: queue
+    allow_admin_from: []
+    group_allow_admin_from: []
+    user_allowed_commands: []
+    group_user_allowed_commands: [status, usage]
+    group_allow_from: []
+    channel_prompts: {}
+    personalities:
+      brief: "Lead with the conclusion. Keep it to a paragraph."
+    models: [local/small, local/large]
+    allow_silence: false
+
+profiles: []

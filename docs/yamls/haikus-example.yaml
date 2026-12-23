@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+app: haikusbot
+token_env: HAIKUSBOT_TOKEN # names the variable holding this bot's Discord token; required
+# Channels the listener may answer in, as quoted numeric IDs (1..128 of them). A poem is
+# offered only for a message in one of these channels; nobody is muted by omission.
+allowed_channels: ["900000000000000001"]
+# Seconds between two poems from the same author (0..3600). 0 answers every eligible
+# message. Each post carries its own opt-out, and `haikusbot delete` removes that poem.
+cooldown_seconds: 30
+# Where the SQLite database and per-bot state live: an absolute path, or one resolved from
+# this file's directory (a leading ~ is literal, not your home directory). Omitted, it is
+# $HOME/.local/state/persephone/haikusbot.
+# state_dir: /srv/example/state/haikusbot

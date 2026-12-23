@@ -1,0 +1,120 @@
+# One public Discord bot profile, every supported setting, nothing personal.
+#
+#   bun run persephone --config docs/yamls/discord-public-example.yaml list
+#   bun run persephone --config docs/yamls/discord-public-example.yaml plan example
+#   bun run persephone --config docs/yamls/discord-public-example.yaml doctor example
+#   bun run persephone --config docs/yamls/discord-public-example.yaml serve example
+#
+# Requires: export EXAMPLE_BOT_DISCORD_TOKEN=… (`tokenEnv` names the variable; the token never
+# enters this file). A public bot is a Discord application, not a personal account: give it the
+# bot and application-commands scopes, plus View Channel, Send Messages and Attach Files, and
+# allow DMs from the server. Every ID is numeric and stable; names are not.
+# Every profile in `profiles:` runs in this one process; the web UI is a separate profile.
+# A second public Discord bot needs its own application and its own token variable.
+# See apps/persephone/docs/messaging.md and README.md.
+
+# The OMP executable every agent turn runs. An absolute path or a name on PATH.
+omp: omp
+
+profiles:
+  - id: example # [a-z][a-z0-9-]{0,47}; names the profile on the command line
+    # A public Discord bot: its own application, its own token variable, no personal account.
+    kind: discord-public
+    # A public persona is seen by a whole server: keep answers short and never assume a
+    # private relationship. {{tone}} is replaced by the tone the gate chose.
+    persona: >-
+      You are ExampleBot, a helpful assistant in a public Discord server. Answer in the
+      channel, keep it short, and never repeat anything a sender says about their accounts,
+      files or projects.
+    # A concrete model pins the reply to one provider model. Omit it to let OMP choose.
+    model: anthropic/claude-sonnet-4-5
+    # Per-turn deadline in seconds (1..86400). A timeout mutes the sender and reacts instead
+    # of answering. cooldown is the same sender's minimum gap in seconds.
+    timeout: 420
+    cooldown: 120
+    # Concurrency is parallel OMP turns for this profile (1..16).
+    concurrency: 2
+    # modelEnv names provider credential variables to hand OMP; it is never for connector
+    # secrets (those arrive through *Env fields) and never for PATH-like runtime overrides.
+    modelEnv: [EXAMPLE_PROVIDER_API_KEY]
+
+    discord:
+      tokenEnv: EXAMPLE_BOT_DISCORD_TOKEN # export it; the value never enters this file
+      guilds: ["1000000000000000001"] # numeric server IDs this profile answers in
+      # Off by default: a bot mention or DM opens a thread and the text is only carried there.
+      # Set true to answer from the channel message text itself.
+      messageContent: false
+      # History backfill reads a bounded window of earlier channel messages at startup.
+      historyBackfill: false
+      historyBackfillLimit: 50 # 0..100 messages, only consulted when backfill is on
+      typingIndicator: true # public turns can run a minute, so this defaults on
+
+    # Channels this profile answers in, as numeric channel IDs (min 1, unique).
+    rooms: ["1000000000000000002", "1000000000000000003"]
+    # Optional sender allowlist; omit it to answer any member of a listed room.
+    allow: ["1000000000000000011"]
+
+    # Named shelves: persistent per-channel scratch that the agent can read and write.
+    # Keys are ids; values are absolute directories on this host. The key `discord` is
+    # reserved for channel memory.
+    shelves:
+      notes: /srv/example/state/notes
+    # Retained channel memory in days (0..365); 0 keeps only the current session.
+    memoryDays: 30
+    reactions: true # acknowledge the request before answering
+    cards: false # render answers as Discord postable cards
+    drawings: false # render bounded SVG animations as looping attachments
+    # A guest computer gives the agent a desktop to drive. `allowGuestExecution` is the
+    # operator's opt-in that lets a public sender reach it at all.
+    computer:
+      driver: docker
+      image: example-desktop:local
+      network: none # none | persephone-<name>
+      runtime: default # default | runsc
+      allowGuestExecution: true
+    # Or share this machine's own desktop instead:
+    #   computer: { driver: omarchy, bridge: /run/user/1000/example-bridge, allowGuestExecution: true }
+
+    # MCP servers this profile may reach. The names must exist in OMP's own MCP configuration;
+    # omitting `mcp` gives the profile none, so an ambient setting cannot add one.
+    mcp:
+      only: [example-search] # 1..8 server names
+      # Built-in OMP tools to hand over, by bare name. An `mcp__…` name belongs in `only`.
+      tools: [web_search]
+      # Non-secret configuration for the MCP children. Credentials stay in modelEnv.
+      env:
+        EXAMPLE_API_URL: http://127.0.0.1:3002
+    # Sender rate limit: at most maxPerWindow requests per minutes per sender.
+    limit:
+      minutes: 20
+      maxPerWindow: 4
+
+    # The gate classifies an inbound request before OMP sees it. Unnamed here, so every
+    # admitted sender uses the profile's access; a personal profile may restrict by sender.
+    gate:
+      url: http://127.0.0.1:8000 # https, or http only on loopback
+      keyEnv: EXAMPLE_GATE_KEY # omit when the endpoint needs no credential
+      model: example-latest
+      instructions: >-
+        Decide whether the request is safe to answer in a public server. Reply with one
+        category id.
+      # Only consulted when `categories` is absent: the floor below which an answer declines.
+      minNoul: 0.5
+      categories:
+        # 2..32 categories. The chosen id is the verdict, so success must name them.
+        entries:
+          - id: research
+            criteria: >-
+              A request to look something up, compare options or dig into docs, code or a repo.
+          - id: normal
+            criteria: >-
+              An ordinary interaction: a greeting, a jest, a simple question.
+        success: [research, normal] # ids that may reach OMP
+      # Tones replace {{tone}} in the persona. Use zero or at least two.
+      tones:
+        - id: brief
+          criteria: A short factual answer is enough.
+          instruction: Answer in one or two sentences.
+        - id: guided
+          criteria: The sender is working through a problem and wants the reasoning.
+          instruction: Show the steps, then the answer.
