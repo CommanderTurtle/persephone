@@ -15,11 +15,11 @@ What may **OMP Sessions** display outside the collaboration client, and where do
 The directory and notification layer handle only bounded metadata:
 
 - normalized session title and working-directory basename (`title`, `cwdLabel`);
-- boolean `inputRequired` and optional boolean `busy` activity;
+- boolean `inputRequired`, optional `inputKind`, and optional boolean `busy` activity;
 - an opaque gateway-minted `ask.requestId` and daemon receipt timestamp (`ask.since`);
 - optional bounded `ask.preview` and `ask.optionCount` fields in the browser schema.
 
-The directory never renders transcripts, prompt choices, prefills, answers, or capabilities. Stock OMP `>= 18.1.20` supplies boolean `inputRequired`, and OMP `>= 18.2.9` adds boolean `busy` ([Additive activity compatibility](OMP_INTEGRATION.md#additive-activity-compatibility)).
+The directory never renders transcripts, prompt choices, prefills, answers, or capabilities. Stock OMP `>= 18.1.20` supplies boolean `inputRequired`, OMP `>= 18.2.9` adds boolean `busy`, and OMP `>= 19.4.10` can report the highest-priority pending input as `inputKind` ([Additive activity compatibility](OMP_INTEGRATION.md#additive-activity-compatibility)).
 
 Neither supplies request text, so `ask.preview` and `ask.optionCount` are omitted: the hero shows `Waiting for your input` (or `Waiting for your input — Control unavailable` when read-only), **Preview** alerts fall back to **Session** detail, and **Control** opens the live request in the embedded collaboration client.
 
@@ -64,7 +64,9 @@ The home gateway persists one `detailLevel` per browser subscription endpoint in
 
 ## Notification lifecycle
 
-When does the gateway send or clear an attention notification, and how is delivery paced? Each accepted `false → true` `inputRequired` edge mints a fresh opaque `requestId` and daemon receipt timestamp (`ask.since`), preserved across consecutive `true` polls; only **Control**-capable (`canControl: true`) sessions emit `attention` pushes because read-only **View** sessions cannot answer requests.
+When does the gateway send or clear an attention notification, and how is delivery paced? Each accepted `false → true` `inputRequired` edge mints a fresh opaque `requestId` and daemon receipt timestamp (`ask.since`). Leaving `dialog` for any other kind (an approval, a question, or a kind the host stopped reporting) renews both even while `inputRequired` stays true, because a picker taking a different kind of question is a different request: a hold set for the earlier one, a launch of it, and a clear sent for it all aim at the wrong thing. Every other consecutive `true` observation, including a return to `dialog`, keeps the identity. Only **Control**-capable (`canControl: true`) sessions emit `attention` pushes, because read-only **View** sessions cannot answer requests.
+
+An **alertable request** is waiting, **Control**-capable, and either an approval, a question, or of a kind the host never reported — which covers older hosts and `inputKind` strings this build does not recognize. Any other dialog waits in **Needs you**, supports **Hold for desk**, keeps the directory off **All clear**, and keeps its `requestId`; it simply never earns a push, and turning into such a dialog queues a `clear` for the alert it had already raised. Only the push is filtered in this build: the page still counts every waiting **Control**-capable request for its own app badge and for **Next ask →**, because `apps/web` has not been taught to read the kind.
 
 Answering, removing, expiring, or replacing a request queues an exact `clear` before any replacement `attention` (Push v2 JSON shapes in [Web Push notification envelopes](PROTOCOL.md#web-push-notification-envelopes)):
 
@@ -113,7 +115,9 @@ The section summary reads `All selected hosts covered` when every selected sourc
 
 ### Alert content
 
-Fleet alerts (`version: 3`) use the same fixed title as Push v2: `OMP session needs attention`.
+Fleet alerts (`version: 3`) use the same fixed title as Push v2: `OMP session needs attention`. A
+source lists a request ID only for an alertable request, and neither the feed nor the envelope carries
+`inputKind`, so a source that has not been upgraded still alerts for other dialogs.
 
 - Detail levels: `private` omits `body`. At `session` and `preview` (`preview` behaves as `session` for every fleet alert), a remote source alert shows `<configured host label> · <6-char instanceId suffix>` — never a session title, working directory, or preview — and a local alert prefixes `fleet.label` before local `session` detail.
 - Tags and re-alerting: remote alerts use tag `omp-attention-<binding>-<instanceId>`, while coordinator-local sessions keep `omp-attention-<instanceId>` so Push v2 and Push v3 alerts for the same local session replace rather than duplicate each other. A new ask replacing an older displayed ask sets `renotify: true`; duplicate deliveries do not re-alert.
@@ -131,7 +135,7 @@ Ordering and restart reconciliation span the service worker (`packages/protocol/
 
 ### Badge and All clear
 
-- App badge and persistent last-known asks: the badge counts known waiting **Control**-capable requests across `local` and selected `current` or `stale` sources. Each source's last-known asks (persisted in IndexedDB across app and phone restarts from the last fresh snapshot plus subsequent pushes and clears; cleared asks are never counted again) remain counted during an outage, and `count === 0` with `complete: false` shows the platform's unnumbered marker instead of clearing.
+- App badge and persistent last-known asks: the badge counts known alertable requests across `local` and selected `current` or `stale` sources. Each source's last-known asks (persisted in IndexedDB across app and phone restarts from the last fresh snapshot plus subsequent pushes and clears; cleared asks are never counted again) remain counted during an outage, and `count === 0` with `complete: false` shows the platform's unnumbered marker instead of clearing.
 - Directory `All clear` gating: **All clear** renders only when every host in scope has a fresh snapshot, every selected alert source globally is `Covered`, and zero requests are waiting or held.
 - Incomplete coverage summary: uncovered selected alert sources show **Host coverage incomplete** (`Known work only. Alerts unavailable for <hosts>.`, even if a snapshot poll also failed); otherwise failed or in-flight snapshot polls show `N of M hosts up to date. Other sessions may be missing.` (or `Refreshing the rest.`) while `#fleet-status` names each unavailable remote host row separately.
 

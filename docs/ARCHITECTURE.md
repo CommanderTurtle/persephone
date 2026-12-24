@@ -124,7 +124,7 @@ Authoritative snapshots and upserts drop a held record when its `requestId` clea
 
 #### Background alerts
 
-Web Push alerts only on input requests. It requires an explicit action in **Background alerts** and never prompts on page load. The home gateway sends Push v2 (`version: 2`) envelopes for local-only subscriptions and Push v3 (`version: 3`) envelopes when fleet notifications are enabled.
+Web Push alerts on approvals, questions and requests whose kind the host did not report; a session waiting on any other dialog stays in **Needs you** without a notice. It requires an explicit action in **Background alerts** and never prompts on page load. The home gateway sends Push v2 (`version: 2`) envelopes for local-only subscriptions and Push v3 (`version: 3`) envelopes when fleet notifications are enabled.
 
 **Private** sends a fixed title with no body, **Session** (default) adds session and project labels locally or `<host label> · <6-char instanceId suffix>` for remote fleet sources, and **Preview** falls back to **Session** because stock OMP publishes no prompt preview.
 

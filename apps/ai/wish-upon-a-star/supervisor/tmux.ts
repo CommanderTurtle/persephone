@@ -9,8 +9,14 @@ export type Pane = { shell: string; job: string | null };
 // The guard protects a GPU handoff and somebody's running LLM, so it refuses on the slightest
 // mismatch. It has to say which one: an operator staring at a failed wish cannot retrace ten
 // conditions across two panes, and every mismatch names something they can look at and fix.
+/** A service pane could not be read: tmux did not answer, the process identity is gone, the pane is
+ *  not the one the handoff started on, it is being scrolled through. None of that is evidence about the
+ *  render, and the monitor inside a running wish keeps waiting on it — only a pane that *was* read and
+ *  shows the service standing down ends that wait. Every other caller still refuses. */
+export class Unreadable extends Error {}
+
 function check(ok: unknown, why: string): asserts ok {
-  if (!ok) throw new Error("Wish: cannot verify dedicated tmux service pane — " + why);
+  if (!ok) throw new Unreadable("Wish: cannot verify dedicated tmux service pane — " + why);
 }
 
 // Only numeric metadata for the exact two configured targets. Never read a
@@ -25,6 +31,23 @@ function tmux(...args: string[]) {
   });
   check(result.success, "tmux " + args.slice(0, 3).join(" ") + " … did not answer");
   return result.stdout.toString().trim();
+}
+
+// Live, unheld, and idle except that somebody is looking at its scrollback. Copy mode is tmux holding
+// the screen, not the service holding anything, and a scroll wheel over the pane would otherwise stop a
+// GPU handoff — and every later recovery with it, because recovery reads the same panes.
+const watched = /^%\d+:[1-9]\d*:0:1:0:0$/;
+
+// tmux's own way out of copy mode: a mode command, so it never reaches the shell or the service, and it
+// sends no keystroke anywhere. A pane that left copy mode between the two looks answers "not in a mode"
+// with a nonzero status; the state we wanted is already true, so that answer is not a failure.
+function leaveMode(pane: string) {
+  Bun.spawnSync(["tmux", "-N", "send-keys", "-t", pane, "-X", "cancel"], {
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "ignore",
+    timeout: 2000,
+  });
 }
 
 export function shellPid(pane: string, metadata: string) {
@@ -136,7 +159,12 @@ export function panes(config: SupervisorConfig, comfyDir: string) {
   const paneTarget = (role: Role) => resolve(role === "basalt" ? config.basalt_pane : config.comfy_pane);
   function inspect(role: Role, verifyPort = false): Pane {
     const pane = paneTarget(role);
-    const pid = shellPid(pane, tmux("display-message", "-p", "-t", pane, format));
+    let metadata = tmux("display-message", "-p", "-t", pane, format);
+    if (watched.test(metadata)) {
+      leaveMode(pane);
+      metadata = tmux("display-message", "-p", "-t", pane, format);
+    }
+    const pid = shellPid(pane, metadata);
     const shell = proc(pid);
     check(
       ["bash", "zsh"].includes(shell.executable) && shell.session === pid,

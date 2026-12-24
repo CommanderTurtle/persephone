@@ -17,8 +17,9 @@ test("a failed wish keeps its wording and its reason; a cancelled one keeps neit
     const failed = q.move(q.get(a.id), "failed", "ComfyUI finished the prompt and executed nothing");
     expect(failed.error).toBe("ComfyUI finished the prompt and executed nothing");
     // The body is emptied like any finished wish, so /status cannot ask for the staged image that
-    // discarding the wish already deleted.
-    expect(failed.body).toEqual({});
+    // discarding the wish already deleted. `Draft` says a prompt is in it, so the check is that
+    // nothing survives, which is what the row actually holds.
+    expect(Object.keys(failed.body)).toEqual([]);
     // Still this person's wish, so /status has something to read back.
     expect(q.active(person)?.id).toBe(a.id);
     q.close();
@@ -40,7 +41,7 @@ test("a failed wish keeps its wording and its reason; a cancelled one keeps neit
     const clean = new Queue(dir);
     try {
       const b = clean.create({ ...person, channel: "41" }, { prompt: "never mind" });
-      expect(clean.move(b, "cancelled").body).toEqual({});
+      expect(Object.keys(clean.move(b, "cancelled").body)).toEqual([]);
       expect(clean.get(b.id).error).toBeNull();
       clean.close();
     } finally {

@@ -113,7 +113,7 @@ Once your administrator enables multiple hosts ([Multiple hosts in Operations](O
 
 ## Background alerts
 
-Background alerts (Web Push notifications) notify you of input requests even when **OMP Sessions** is closed. They are opt-in per device. On iPhone and iPad (iOS and iPadOS 16.4 or later), Safari in a browser tab shows **Background alerts unavailable**; add **OMP Sessions** to your Home Screen and open the Home Screen app first.
+Background alerts (Web Push notifications) fire when a session is waiting for an approval (a plan review among them) or a question, even when **OMP Sessions** is closed; a session waiting on some other dialog stays in **Needs you** without a push. They are opt-in per device. On iPhone and iPad (iOS and iPadOS 16.4 or later), Safari in a browser tab shows **Background alerts unavailable**; add **OMP Sessions** to your Home Screen and open the Home Screen app first.
 
 1. Tap **Settings** in the top-right toolbar to open the **Background alerts** tray.
 2. Tap **Enable background alerts** and approve your browser's notification prompt (**OMP Sessions** asks for permission only when you tap enable). To turn alerts off later, open **Settings** and tap **Disable background alerts**; if permission was denied, the button shows **Notifications blocked** (`Notifications are blocked. Enable them in this site's browser settings.`).

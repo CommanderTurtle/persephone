@@ -144,7 +144,7 @@ supervisor:
 # instead of holding it to the deadline.
 
 # The taxonomy, written once and as long as you like: one entry per way somebody might ask, each one
-# a choice the router is offered. Twelve asks with six of them meaning "that upscale" is the point.
+# a choice the router is offered. Twelve asks, half of them meaning "make it bigger", is the point.
 # Which workflow answers is decided by the `success` group inside each workflow below: the winning
 # id goes to the first workflow that lists it. Nothing is cross-checked and there is no floor — an id
 # a group names that isn't in this block simply never wins, and a winning id no group lists leaves
@@ -172,8 +172,9 @@ workflows:
     # The keygroup for this tool: the categories above that mean "route the wish here".
     success: [imagine, draw, wallpaper]
     # Whether this workflow offers the prompt enhancer at all. Default true, written here so the
-    # pair is obvious: an img2img edit usually wants it, an upscale whose own question carries the
-    # description does not. The instruction it runs on is `suggest_text`, once for the whole file.
+    # pair is obvious: an img2img edit usually wants it, and an img2img graph whose own question
+    # already carries the description — the one further down, say — does not. The instruction it runs
+    # on is `suggest_text`, once for the whole file.
     suggest: true
     weekly: 14
     workflow: workflows/create.json
@@ -183,8 +184,8 @@ workflows:
     # the whole line that follows the mention of the person who wished — the mention, and the `@id`
     # appended to `end` and `fail`, are the only built-in wording, which is why `end` conventionally
     # opens with `'s`. The reason a render failed stays with the operator and in `/status`, never in
-    # the room, because it names nodes and directories. Written here per workflow because a generator
-    # and an upscaler announce themselves differently.
+    # the room, because it names nodes and directories. Written here per workflow because two tools
+    # announce themselves differently, and a room hears that difference all day.
     post:
       start: "wished upon a star! 🌠"
       end: "'s wish came true! 💫"
@@ -248,8 +249,10 @@ workflows:
       - { from: tag, path: ["9", "inputs", script] }
 
   upscale:
-    # This one binds `input`, so it is img2img. Five of the taxonomy's asks land here, and the split
-    # between workflows is whatever these keygroups say — nothing else names an upscale.
+    # An img2img workflow, because it binds `input` — that is the app's only test, and `upscale` is
+    # only the name this example gives the tool: rename it to whatever you actually run, and nothing
+    # else in the file cares. Five of the taxonomy's asks land here: enlarging, sharpening,
+    # remastering, denoising, printing.
     success: [enlarge, hd, remaster, denoise, print]
     # The prompt enhancer is off for this workflow on purpose: the description is one of its
     # own questions, so there is no wording to settle by resending. One boolean per workflow,

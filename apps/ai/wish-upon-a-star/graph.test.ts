@@ -59,24 +59,24 @@ const loaded = {
 
 test("a grouped member is posted under the name the editor wrote, not a name of our own", () => {
   const prompt = promptFor(grouped, loaded);
-  expect(prompt["2257"].inputs.sampling_mode).toBe("on"); // the group value selects the branch
-  expect(prompt["2257"].inputs["sampling_mode.temperature"]).toBe(0.7);
-  expect(prompt["2257"].inputs["sampling_mode.top_p"]).toBe(0.95);
-  expect(prompt["2257"].inputs["sampling_mode.seed"]).toEqual(["1", 0]); // a member fed by a link
-  expect(prompt["4484"].inputs["values.a"]).toEqual(["1", 0]); // an autogrowing list row
-  expect(prompt["4484"].inputs.expression).toBe("a / 2");
+  expect(prompt["2257"]!.inputs.sampling_mode).toBe("on"); // the group value selects the branch
+  expect(prompt["2257"]!.inputs["sampling_mode.temperature"]).toBe(0.7);
+  expect(prompt["2257"]!.inputs["sampling_mode.top_p"]).toBe(0.95);
+  expect(prompt["2257"]!.inputs["sampling_mode.seed"]).toEqual(["1", 0]); // a member fed by a link
+  expect(prompt["4484"]!.inputs["values.a"]).toEqual(["1", 0]); // an autogrowing list row
+  expect(prompt["4484"]!.inputs.expression).toBe("a / 2");
   // A member renamed to its bare leaf is refused by a running ComfyUI, so the dotted key is the only
   // form worth posting and nothing under a bare member name should leak out.
-  expect("temperature" in prompt["2257"].inputs).toBe(false);
-  expect("a" in prompt["4484"].inputs).toBe(false);
+  expect("temperature" in prompt["2257"]!.inputs).toBe(false);
+  expect("a" in prompt["4484"]!.inputs).toBe(false);
   // The container slot itself has no value of its own; ComfyUI assembles it from the members.
-  expect("values" in prompt["4484"].inputs).toBe(false);
+  expect("values" in prompt["4484"]!.inputs).toBe(false);
 });
 
 test("a control the class has no name for stays out", () => {
   const prompt = promptFor(grouped, loaded);
-  expect("control_after_generate" in prompt["2257"].inputs).toBe(false); // named, but not declared here
-  expect(prompt["1"].inputs.control_after_generate).toBe("randomize"); // declared, so kept
+  expect("control_after_generate" in prompt["2257"]!.inputs).toBe(false); // named, but not declared here
+  expect(prompt["1"]!.inputs.control_after_generate).toBe("randomize"); // declared, so kept
 });
 
 test("a class the server has not loaded stops the submission by name", () => {

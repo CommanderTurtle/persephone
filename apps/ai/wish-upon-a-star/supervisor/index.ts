@@ -3,7 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { idle } from "./basalt.ts";
 import type { SupervisorConfig } from "./config.ts";
 import { basaltHeld, exclusive, holdBasalt, stateRoot, type Checkpoint, type Journal } from "./state.ts";
-import { panes, type Pane, type Role } from "./tmux.ts";
+import { panes, Unreadable, type Pane, type Role } from "./tmux.ts";
 
 export { supervisorSchema, type SupervisorConfig } from "./config.ts";
 export { basaltHeld, busy } from "./state.ts";
@@ -34,7 +34,13 @@ async function render<T>(run: Run<T>, deadline: AbortSignal, check: () => void) 
         try {
           check();
         } catch (e) {
-          // Which half of "exited or changed" it was is the whole answer for the operator.
+          // A look that could not be taken says nothing about the render: the pane may be scrolled, a
+          // /proc entry may have vanished an instant before the read, tmux may not have answered in
+          // time. Killing the race here would throw away a picture that has already been exported,
+          // posted or is a moment away, so an unreadable pane is simply no news; the deadline still
+          // answers for it, so being unsure can never stretch the wish past its own timeout. Which
+          // half of "exited or changed" it was stays the whole answer for the operator.
+          if (e instanceof Unreadable) return;
           stopped.abort(new Error("Comfy service exited or changed during rendering: " + (e as Error).message));
         }
       }, 1000);

@@ -412,12 +412,45 @@ reports streaming as `busy`, so `busy: false` can occur while a run waits for su
 The operator also received notices for turns already watched or deliberately stopped. The notices
 had no corresponding clear and stayed visible until dismissed or replaced.
 
-**Known gap:** Plan-ready approvals have no remote alert until upstream OMP mirrors plan review
-or reports it as pending input through `inputKind` and the gateway consumes that signal.
+**Known gap:** Plan-ready approvals had no remote alert until upstream OMP mirrored plan review or
+reported it as pending input through `inputKind` and the gateway consumed that signal. Closed for
+this deployment by the 2026-12-24 subsection below, and only on hosts at or above `19.4.10` that
+mirror a plan review as an approval; an older host still alerts for every request.
 
 **Compatibility:** Already-deployed fleet sources may still send `stop` feed events. The
 coordinator must accept and ignore them without dropping the connection; new sources do not emit
 them ([Fleet notifications](PROTOCOL.md#fleet-notifications)).
+
+### Alert only on approvals, questions and unreported kinds — 2026-12-24
+
+**Decision:** Take the alert-precision half of upstream `e842c75` (omp-session-gateway
+`9c81a76..34bca07`) and nothing else from that range. `inputKind` (`approval`, `ask` or `dialog`)
+joins the host snapshot, the observed session and the session metadata, and `hasAlertableAsk`
+replaces the `inputRequired && canControl && ask !== undefined` test at all four gateway call sites
+(`push.ts`, `registry.ts`, `fleet-source.ts`, `fleet-coordinator.ts`). A request that leaves `dialog`
+for another kind mints a fresh `requestId` and receipt time even while `inputRequired` stays true, so
+a hold, a launch or a clear written for the earlier request cannot answer the one on screen. The web
+half did not land: the **Approval** / **Question** / **Other dialog** labels, the tray copy and their
+e2e and Percy proofs sit on `apps/web` files this repo has since diverged, and its `visual/` harness
+was deleted here. So the page's own badge and **Next ask →** still count every waiting
+**Control**-capable request, and only the push is filtered.
+
+**Evidence:** OMP's registry contract reports the most urgent pending kind without naming the prompt
+from `19.4.10`. The installed `/usr/lib/oh-my-pi/bin/omp` (`omp/19.8.6`) ships that field, so a host on
+this machine can report a kind — which retires the plan-ready gap recorded above wherever plan reviews
+are mirrored as approvals, and retires the slash-command picker's habit of interrupting a phone. The
+gateway treats an absent kind as alertable either way, so a host that never reports one loses nothing. Upstream's own proofs came across with the change and pass here: both schema
+shapes and the escalation rule in `packages/protocol/test/protocol.test.ts`, and the alert set in
+`apps/gateway/test/{push,registry,fleet-source,fleet-coordinator}.test.ts`.
+
+**Compatibility:** `inputKind` is additive and optional; a host below `19.4.10`, an omission, or a
+kind this build does not recognize keeps the boolean fallback and alerts for everything, so nothing
+that alerts today goes quiet on an older host. Neither the fleet feed nor a Push v2 or v3 envelope
+carries the kind, so a remote source that has not been upgraded still alerts for other dialogs. The
+embedded-client refresh from the same range (`f13a0e9`, OMP 19.8.2) stays a separate decision:
+`packages/collab-client` is still vendored at OMP `19.4.6` with per-file provenance blobs.
+omp-companion `72389ea..3d51d40` was reviewed against this tree in the same pass and shares no
+changed path with it, so nothing came from it.
 
 ## ADR-020 — Measure network paths adaptively and acknowledge remote actions
 

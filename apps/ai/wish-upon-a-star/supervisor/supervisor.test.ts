@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { idle } from "./basalt.ts";
 import { handoff, supervisorSchema } from "./index.ts";
 import { exclusive, type Checkpoint } from "./state.ts";
-import { keys, matchesComfy, ownsListener, shellPid, type Pane, type Role } from "./tmux.ts";
+import { keys, matchesComfy, ownsListener, shellPid, Unreadable, type Pane, type Role } from "./tmux.ts";
 
 const config = supervisorSchema.parse({
   basalt_pane: "%1",
@@ -214,6 +214,46 @@ function fake(deadline = 150, deferred?: (why: "starting" | "decoding") => unkno
 // Each wait belongs to the service it waits for: Basalt stops in 5s, Comfy
 // starts in 5s, settles for 2s after the post, then Basalt is relaunched.
 const success = ["basalt C-c", "5000", "comfy start", "5000", "2000", "comfy C-c", "basalt start"];
+
+// The monitor reads the ComfyUI pane once a second while a wish renders. Two different answers, and
+// only one of them is about the render: a pane that cannot be read is no news at all, while a pane that
+// was read and shows the service back at its shell means nothing more is coming.
+test("a pane that cannot be read while a wish renders does not cost the wish", async () => {
+  const t = fake();
+  const inspect = t.io.inspect;
+  let rendering = false;
+  let probes = 0;
+  t.io.inspect = (role: Role, verifyPort?: boolean) => {
+    if (rendering && role === "comfy") {
+      probes++;
+      throw new Unreadable("Wish: cannot verify dedicated tmux service pane — pane %2 is not a plain live pane (%2:654:0:1:0:0)");
+    }
+    return inspect(role, verifyPort);
+  };
+  const result = await t.execute(t.signal, async () => {
+    rendering = true;
+    // The monitor runs on a real second, so this waits for it to have looked at all rather than
+    // guessing a duration; the bound is only a guard against a monitor that never looked.
+    for (let n = 0; n < 300 && !probes; n++) await Bun.sleep(10);
+    rendering = false; // the teardown has to be able to read the pane again
+    expect(probes).toBeGreaterThan(0);
+    return "published";
+  });
+  expect(result).toBe("published");
+  // Nothing was skipped: Comfy is still interrupted, Basalt still restarted, the record still cleared.
+  expect(t.events).toEqual(success);
+  expect(t.journal.load()).toBeNull();
+});
+
+test("a pane read during the render that shows ComfyUI gone ends the wish at once", async () => {
+  const t = fake();
+  const result = t.execute(t.signal, async (signal) => {
+    t.panes.comfy.job = null; // the service stood down while the picture was still owed
+    while (!signal.aborted) await Bun.sleep(10).catch(() => {});
+    return "published";
+  });
+  await expect(result).rejects.toThrow("Comfy service exited or changed during rendering");
+});
 
 // Two different waits, because the two causes take different times: a Basalt that is
 // not answering yet reloads in seconds, one that is decoding takes minutes.

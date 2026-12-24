@@ -20,14 +20,14 @@ Serving an app beside your chat profiles takes a manifest instead of a second pr
 ```json
 {
   "services": [
-    { "name": "turtlebot", "config": "turtlebot.yaml" },
+    { "name": "persephone", "config": "persephone.yaml" },
     { "name": "wish", "config": "wish.yaml", "enabled": false }
   ]
 }
 ```
 
 `serve` starts every enabled service and one Ctrl+C stops them; a name picks a subset, whether it
-names a profile or a manifest service (`serve turtlebot wish`). `list`, `plan` and `doctor` reach
+names a profile or a manifest service (`serve persephone wish`). `list`, `plan` and `doctor` reach
 both kinds, so `doctor` reports which files it found before you restart anything. Configuration
 paths resolve from the manifest's own directory, profile ids stay unique across the files, and
 services served together share one state root and one OMP command. `enabled: false` keeps an entry

@@ -10,7 +10,7 @@ type Schema<T> = {
 // A Discord application validated, its secrets resolved, and its start/stop pair held without
 // connecting. Two entry points need that: `--config APP.yml serve`, which owns the process and
 // its signals, and a manifest, which folds the application in beside messaging profiles so one
-// `serve turtlebot wish` starts both and one Ctrl+C stops both.
+// `serve persephone wish` starts both and one Ctrl+C stops both.
 export type AppHandle = {
   name: string;
   app: string;

@@ -38,8 +38,11 @@ runs separately. The only stop action is one gentle Ctrl+C per service.
   `pane_input_off` and `pane_synchronized`. Wish reads only the configured pane
   IDs' metadata and Linux process identities, not terminal output. It requires
   an interactive shell with job control, a direct foreground process, the
-  expected executable and a readable Linux `/proc`. Changing panes, entering
-  copy mode or enabling synchronization can block recovery.
+  expected executable and a readable Linux `/proc`. Changing panes or enabling
+  synchronization can block recovery. A pane somebody scrolled into copy mode is
+  not one of them: Wish leaves that mode with tmux's own mode command (`send-keys
+  -X cancel`), which reaches neither shell, so a scroll wheel over the ComfyUI pane
+  costs nothing instead of stalling the handoff and every recovery behind it.
 - Bind Basalt's API directly to **127.0.0.1**. Wish verifies that the foreground
   process owns the listener before reading `GET /v1/status` and `GET /metrics`.
   Set the optional environment variable name if the API needs a bearer key.

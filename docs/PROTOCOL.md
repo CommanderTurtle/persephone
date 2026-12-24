@@ -64,6 +64,7 @@ Queries live metadata for one OMP host without requesting a capability (`parseOm
 | `participants` | `integer >= 0` | Connected collaboration participant count. |
 | `relayConnected` | `boolean` | Relay socket state; `false` never retires local discovery. |
 | `inputRequired` | `boolean` | Attention signal only, with no prompt, options, or answer text. |
+| `inputKind` | `"approval" \| "ask" \| "dialog"` (optional) | Highest-priority pending input, reported by OMP `>= 19.4.10`; omitted, `null` or unrecognized means the kind is unknown. |
 | `busy` | `boolean \| null` (optional) | Optional activity flag on OMP `>= 18.2.9`; `null` or omitted means unknown. |
 | `access` | `"view" \| "control"` | Shared collaboration role; sets `canControl` (`canView` is always `true`). |
 
@@ -242,6 +243,7 @@ Returns the current metadata-only session directory snapshot (`schemas/session-l
 ```
 
 - Optional `busy` (`boolean`) is included when the OMP host reports boolean activity and omitted when activity is unknown.
+- Optional `inputKind` names the kind of the pending input — `approval`, `ask` or `dialog` — and the two paths treat it differently on purpose. A host `snapshot` keeps only a recognized kind: `null`, an omission or an unrecognized string all read as unreported and leave the request alertable, while a value that is not one of those strings throws. A session row on the list feed or in a `session_upsert` event is strict: `inputKind` there requires `inputRequired: true` and one of the three kinds, or the frame is rejected. Neither the fleet feed nor a Push v2 or v3 envelope carries the kind, so an un-upgraded remote source still alerts for other dialogs ([Notification lifecycle](ATTENTION_SPEC.md#notification-lifecycle)).
 - `ask` is required when `inputRequired` is `true` and forbidden when `false`: `requestId` (`^[A-Za-z0-9_-]{16,128}$`, `<= 128` UTF-8 bytes) is opaque routing metadata minted by the gateway, `since` is daemon receipt ISO-8601 time, and optional `preview` (`<= 256` code points) and `optionCount` (`1`–`128`) are omitted for stock OMP hosts because stock OMP snapshots carry boolean `inputRequired` only.
 - Optional `qualificationPushAlias` (`integer >= 1`, forbidden when `inputRequired` is `false`) is an opaque qualification-log append index for the active `ask`, emitted only when the daemon runs with `--qualification-log-dir`.
 - Responses never contain capabilities, room keys, write tokens, relay secrets, per-host query tokens, readiness tokens, transcripts, answers, tool output, or full filesystem paths.

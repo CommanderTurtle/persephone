@@ -15,10 +15,12 @@ bun run persephone --config /path/to/wish.yml serve
 `input` takes its image through the `image:` attachment option, or an earlier `@tag`
 in the same room typed into the wording or given in its `tag:` option. Those are the only
 two kinds the app knows: a workflow that binds `input` is **img2img**, one that binds none
-is **text2img**. It never assumes a graph is a generation, an upscale or an edit — the
-operator's one `categories` taxonomy and each workflow's `success` keygroup say what a workflow is
-for, and a mismatch between an attached image and the workflow chosen is refused before a single
-question is asked. A slash command
+is **text2img**. It never assumes what a graph *is*. Which workflow gets a wish is one decisive
+answer from the router, reading the wisher's own wording against the operator's one `categories`
+taxonomy, and each workflow's `success` keygroup is what turns that answer into a tool. `upscale`,
+`remaster`, `outpaint` or anything else is a name in your file: an img2img workflow is img2img
+because it binds `input`, whatever it is for, and a mismatch between an attached image and the
+workflow chosen is refused before a single question is asked. A slash command
 carries only the values of its own options, so replying to a wish's post does not name
 that wish as the target — the post prints the `@tag` to copy. The selected
 `discord-public` profile's allowed users, guilds, rooms, JEV gate, tone, persona and
@@ -38,8 +40,8 @@ mine** renders the wording exactly as sent, **Use suggestion** adopts the rewrit
 **Rewrite it** opens a field for a fresh version. `/wish <words>` stays the fourth way, for a wisher
 who would rather type than press; before, the only door out of that dialog was retyping the whole
 wish, which is the half of this flow people give up on. `suggest:` is one boolean per workflow, whatever its
-kind: a text2img graph usually wants it, an img2img edit may want it too, and an img2img upscale that
-needs only a few words to drive the graph usually does not. With it off, the first pass is
+kind: a text2img graph usually wants it, an img2img edit may want it too, and an img2img graph that
+needs only a few words to drive it — an upscale, say — usually does not. With it off, the first pass is
 already the checkpoint: gate, type gate, and the menu of its own questions, with the image
 that workflow was handed shown beside them. `suggest_text:` is the whole instruction set behind the
 enhancer, written once for the file rather than once per workflow, and used exactly as written: there
@@ -107,8 +109,8 @@ them and the name the graph exported them under.
   names that both look like the delivery copy, or a fresh name that belongs to neither, still fails the
   wish with the offending file named. The shelf holds the copies under the request id — the only place
   this app curates — and an `@tag` of a published wish names the untouched copy, which is why an
-  upscale of a wish that was itself posted upscales the original pixels instead of the webp that was
-  hung on the wall. A run whose ComfyUI history answers with nothing new in the catch directory fails
+  img2img workflow pointed at a wish that was itself posted starts from the original pixels, not from
+  the webp that was hung on the wall. A run whose ComfyUI history answers with nothing new in the catch directory fails
   at once with the reason naming the step that exported no delivery copy: a wish that can never land
   says so rather than holding the GPU to its deadline and posting nothing.
   Every wish is written to `wishes.sqlite` beside the copies the moment it is handed to ComfyUI, before
@@ -116,7 +118,7 @@ them and the name the graph exported them under.
   the name the graph exported under, where each copy went, and the status with the reason when a render
   gives up. A shelf written before a column existed keeps its rows and gains the column, so upgrading
   never asks anybody to throw away published wishes; WAL leaves a `-wal` and a `-shm` beside it. The
-  ledger is the record of what was posted, not the thing an upscale reads — an `@tag` still resolves
+  ledger is the record of what was posted, not the thing an img2img workflow reads — an `@tag` still resolves
   against the shelf's own files.
 - **Fields.** Either `{from, node, field}` — an input on a node of the exported document,
   by id — or `{from, path}` walking the same document from the node id:
@@ -153,7 +155,8 @@ them and the name the graph exported them under.
   up. Each string is the whole line that follows the mention of the person who wished, so that mention
   — and the `@tag` appended to `end` and `fail`, because a tag is how a later img2img wish names this
   one back — is the only built-in wording. `end` therefore conventionally opens with `'s`, and a
-  generator and an upscaler announce themselves differently because that is what a room hears all day.
+  workflow says what it is doing — a generation is announced one way and whatever the second tool is
+  announced another — because that is what a room hears all day.
   The reason a render gave up is never in the room: it names nodes and directories, so it goes to the
   service panes and to `/status`, and the ledger row keeps it.
 - **`admins` is who may zero somebody's usage.** `/limits` is everybody's own standing: how many wishes
