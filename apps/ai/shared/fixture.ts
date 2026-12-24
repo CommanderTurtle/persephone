@@ -42,6 +42,9 @@ export function fixture() {
       channelId: "40",
       options: {
         getString: (k: string) => opts[k] ?? null,
+        // A slash command's person option: Discord hands the picked user, and the app only ever needs
+        // the id out of it.
+        getUser: (k: string) => (opts[k] ?? null) as { id: string; username: string } | null,
         getBoolean: (k: string) => opts[k],
         getAttachment: (k: string) => opts[k] ?? null,
       },

@@ -65,6 +65,13 @@ export class Queue {
       for (const statement of [
         "PRAGMA locking_mode=EXCLUSIVE",
         "PRAGMA secure_delete=ON",
+        // A second process reaching for the same file — a restart that has not finished releasing
+        // it, or a `doctor` run against a live shelf — is waited out instead of being turned away
+        // with a busy error on the way in, which is how a question comes to hang half answered.
+        "PRAGMA busy_timeout=5000",
+        // The crash-safe journal: killed halfway through a write, the ledger is still readable on
+        // the next start, which is the moment a left-behind wish has to be found and named.
+        "PRAGMA journal_mode=WAL",
         "BEGIN EXCLUSIVE",
         `CREATE TABLE IF NOT EXISTS jobs(
           id TEXT PRIMARY KEY, user TEXT, guild TEXT, channel TEXT, rev INTEGER, body TEXT,
@@ -75,6 +82,10 @@ export class Queue {
         "CREATE INDEX IF NOT EXISTS pending ON jobs(status,submitted)",
         "CREATE TABLE IF NOT EXISTS outputs(id TEXT PRIMARY KEY, guild TEXT NOT NULL, channel TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS identity(singleton INTEGER PRIMARY KEY CHECK(singleton=1), bot TEXT, guild TEXT, app TEXT)",
+        // An admin's `/limits` never deletes anything: it moves this line, and every counter below
+        // counts wishes submitted after it. Somebody's usage reads zero at once, and every row,
+        // their posted wishes and their `@id` tags stay on disk exactly as they were.
+        "CREATE TABLE IF NOT EXISTS resets(user TEXT NOT NULL, guild TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(user,guild))",
         "COMMIT",
       ])
         db.run(statement);
@@ -165,16 +176,36 @@ export class Queue {
     this.change(t, "body=?,notified=0", [JSON.stringify(body)]);
     return this.get(t.id);
   }
+  // The instant a person's counted usage begins again, or 0 when nobody has ever drawn the line
+  // for them. This is the only thing `/limits` writes.
+  private since(p: { user: string; guild: string }) {
+    return this.db
+      .query<{ at: number }, [string, string]>("SELECT at FROM resets WHERE user=? AND guild=?")
+      .get(p.user, p.guild)?.at ?? 0;
+  }
+  reset(p: { user: string; guild: string }, now = Date.now()) {
+    this.db.run("INSERT INTO resets VALUES(?,?,?) ON CONFLICT(user,guild) DO UPDATE SET at=excluded.at", [
+      p.user,
+      p.guild,
+      now,
+    ]);
+    return now;
+  }
+  // How many wishes this person has already had accepted for one workflow inside the week, as the
+  // allowance counts them: everything since the line, if there is one.
+  weekly(p: { user: string; guild: string }, route: string, now = Date.now()) {
+    return this.db
+      .query<
+        { n: number },
+        [string, string, string, number, number]
+      >("SELECT count(*) AS n FROM jobs WHERE user=? AND route=? AND guild=? AND submitted>? AND submitted>? AND status!='failed'")
+      .get(p.user, route, p.guild, now - week, this.since(p))!.n;
+  }
   submit(t: Ticket, route: string, weekly: number, now = Date.now()) {
     if (t.status !== "draft") throw stale();
     return this.db.transaction(() => {
-      const used = this.db
-        .query<
-          { n: number },
-          [string, string, number]
-        >("SELECT count(*) AS n FROM jobs WHERE user=? AND route=? AND submitted>? AND status!='failed'")
-        .get(t.user, route, now - week)!;
-      if (used.n >= weekly)
+      const used = this.weekly(t, route, now);
+      if (used >= weekly)
         throw new Notice(
           "Weekly limit reached for " + route + " (" + weekly + " per 7 days). Your draft is saved.",
         );
@@ -252,9 +283,9 @@ export class Queue {
     return this.db
       .query<
         { n: number },
-        [string, string, string, number]
-      >("SELECT count(*) AS n FROM jobs WHERE user=? AND guild=? AND channel=? AND submitted>? AND status!='failed'")
-      .get(p.user, p.guild, p.channel, now - minutes * 60000)!.n;
+        [string, string, string, number, number]
+      >("SELECT count(*) AS n FROM jobs WHERE user=? AND guild=? AND channel=? AND submitted>? AND submitted>? AND status!='failed'")
+      .get(p.user, p.guild, p.channel, now - minutes * 60000, this.since(p))!.n;
   }
   position(t: Ticket) {
     return this.db

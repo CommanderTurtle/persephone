@@ -35,16 +35,6 @@ export function lookup(root: string, id: string) {
     }
   throw new Notice("No such output tag.");
 }
-// A catch directory belongs to the operator's graph, and its own steps may move or clean
-// files between runs. A file that has already left is therefore not a failed wish, but a
-// permission problem on one that is still there is, so only that one error is set aside.
-async function release(path: string) {
-  try {
-    await unlink(path);
-  } catch (reason) {
-    if ((reason as { code?: string }).code !== "ENOENT") throw reason;
-  }
-}
 export function discardUpload(root: string, key?: string) {
   if (!key?.startsWith("input/")) return;
   try {
@@ -148,39 +138,52 @@ export async function completed(url: string, id: string, signal: AbortSignal) {
   }
 }
 
-const listed = (dir: string) =>
-  new Set(readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name));
 const stamp = (path: string) => {
   const s = lstatSync(path);
   return [s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs].join(":");
 };
+// What a directory holds at one instant, each name with its own metadata. A graph's step may be moving
+// its own files between runs, so anything that cannot be measured in this instant is simply not
+// recorded: the next look sees it properly, and this one never claims a file it did not finish reading.
+const listed = (dir: string) => {
+  const seen = new Map<string, string>();
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const path = join(dir, entry.name);
+    if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) seen.set(entry.name, stamp(path));
+  }
+  return seen;
+};
 
 // The workflow's own last node (ComfyUI's shell step) exports one delivery copy
 // into the catch directory under a name nothing else dictates. Watching for what
-// appeared since submission needs no naming convention; the file is only taken
-// once its metadata stops moving, and the directory is emptied again after
-// delivery. More than one file means the workflow was changed under us.
+// changed since submission needs no naming convention, and it is all this does: the
+// graph's own files stay exactly where the graph wrote them, a file is only claimed
+// once its metadata stops moving, and a file an earlier run left behind untouched is
+// never this run's, whatever it is called. More than one fresh file means the
+// workflow was changed under us.
 // Two names that differ only by extension are the same wish: the file that gets posted and
 // the untouched image the graph cloned beside it.
 const sameName = (a: string, b: string) => basename(a, extname(a)) === basename(b, extname(b));
 
 async function appeared(
   dir: string,
-  before: Set<string>,
+  before: Map<string, string>,
   limit: number,
   signal: AbortSignal,
   posted?: string,
   cloneHere = false,
 ) {
   let previous: string | undefined;
-  for (;;) {
-    signal.throwIfAborted();
+  while (!signal.aborted) {
     // With a webp clone written beside the delivery file, one wish puts two names in this
     // directory and only the posted extension is the delivery copy; the untouched sibling is
     // collected by name after the post. Anything else that turns up here belongs to somebody
     // else's run, so it still fails loudly instead of lingering in a directory this run
-    // promised to leave empty.
-    const fresh = [...listed(dir)].filter((name) => !before.has(name));
+    // keeps its hands off. "New since submission" is the file's own metadata, not merely its
+    // name: a graph that writes the same name every run still shows up as new work, while a
+    // file that has sat there untouched since an earlier run never does.
+    const fresh = [...listed(dir)].filter((seen) => before.get(seen[0]) !== seen[1]).map((seen) => seen[0]);
     const mine = fresh.filter((name) => posted === undefined || name.endsWith("." + posted));
     const foreign = fresh.filter((name) => !mine.includes(name));
     if (mine.length > 1) throw new Error("More than one file appeared in " + dir);
@@ -198,24 +201,39 @@ async function appeared(
         previous = now;
       }
     }
-    await sleep(400, undefined, { signal });
+    await sleep(400, undefined, { signal }).catch(() => {});
   }
+  // The wait ended with nothing new in the directory. An AbortError blames the wish for the
+  // operator's own graph having exported nothing, which is how a wish comes to look like it
+  // succeeded while the room never saw a picture.
+  throw new Error(
+    "Nothing new was exported into " +
+      dir +
+      " — the graph's own step wrote no delivery copy; its log names the step that failed",
+  );
 }
 
-// The catch directory must exist, so a typo in the YAML fails at confirmation
-// (and in doctor) rather than after a full generation.
-export function outputOf(c: Settings, route: Workflow) {
-  const directory = resolve(c.comfy_dir, route.output);
+// The watch directories must exist, so a typo in the YAML fails at confirmation (and in doctor)
+// rather than after a full generation. Both are the file's, not the graph's: one shelf of wishes
+// is watched in one place whatever produced it.
+export function outputOf(c: Settings) {
+  const directory = resolve(c.comfy_dir, c.output);
   if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory())
     throw new Error("Output directory is missing: " + directory);
+  if (c.webp_plugin && c.pair) {
+    const paired = resolve(c.comfy_dir, c.pair);
+    if (!lstatSync(paired, { throwIfNoEntry: false })?.isDirectory())
+      throw new Error("Pair directory is missing: " + paired);
+  }
   // Files already there belong to earlier runs, and only what appears after
   // submission is ever claimed, so they cost nothing but a directory listing.
   return directory;
 }
 
 // One wish end to end: patch the operator's saved graph, hand ComfyUI the
-// expanded prompt, wait for the finished file, keep shelf copies, deliver,
-// then empty the catch directory again.
+// expanded prompt, wait for the finished file, keep shelf copies, deliver.
+// Nothing in ComfyUI's tree is emptied afterwards: the graph's own step wrote
+// those files, and only what this app staged or wrote itself is taken back.
 export async function render(
   c: Settings,
   root: string,
@@ -224,26 +242,51 @@ export async function render(
   signal: AbortSignal,
   send: (data: Buffer, name: string) => Promise<void>,
 ) {
-  const directory = outputOf(c, route);
+  const directory = outputOf(c);
   const staged = t.body.input ? await stage(c, root, t.body.input, t.id) : undefined;
   const doc = patched(c, route, t.body, t.id, staged?.value);
   const file = join(root, "runs", t.id + ".json");
   signal.throwIfAborted();
   await writeFile(file, JSON.stringify(doc), { flag: "wx", mode: 0o600 });
+  // The attempt itself, written before anything is spent on it: a wish that rendered nothing is
+  // the part of the history an operator actually needs, and the wording plus every answer that
+  // went with it is what makes a shelf of pictures mean something afterwards.
+  const attempt = {
+    id: t.id,
+    at: Date.now(),
+    route: t.body.route ?? "",
+    usr: t.user,
+    prompt: t.body.prompt,
+    choices: JSON.stringify(t.body.options ?? {}),
+    output: c.output,
+    pair: c.pair ?? null,
+  };
+  record(root, { ...attempt, delivery: "", source: null, exported: "", status: "rendering", error: null });
   try {
     // The file ComfyUI exported, with the wish's answers swapped into the places the operator
     // pointed at, and nothing else: no node added, no value inferred from the server.
     runnable(doc, await objectInfo(c.comfy_url, signal));
     const before = listed(directory);
+    // The untouched copy is matched by name, so the directory holding it is watched the same way:
+    // the graph's step reuses names and nothing here prunes them, so a file an earlier run left under
+    // the name this run is about to write must not be taken for this run's original. One listing
+    // covers both directories when the clone is written beside the delivery copy.
+    const paired = c.webp_plugin && c.pair ? resolve(c.comfy_dir, c.pair) : undefined;
+    const beforePair = paired ? listed(paired) : before;
     const id = await submit(c.comfy_url, doc, signal);
     await completed(c.comfy_url, id, signal);
+    // The delivery copy is simply the fresh file that landed in the watched directory: the untouched
+    // clone is found by name in `pair`, so no extension has to be believed at all. Only the one
+    // directory case — `webp_plugin` on, no `pair`, where the graph writes both names side by side —
+    // needs the posted extension to tell the two apart.
+    const shared = c.webp_plugin && !c.pair;
     const found = await appeared(
       directory,
       before,
       c.max_image_mb * 1024 * 1024,
       signal,
-      c.webp_plugin ? "webp" : undefined,
-      c.webp_plugin && !route.pair,
+      shared ? "webp" : undefined,
+      shared,
     );
     signal.throwIfAborted();
     // A retry of an accepted wish re-runs under its own id, so copies kept but never
@@ -254,28 +297,31 @@ export async function render(
       if (name.startsWith(t.id + ".")) await unlink(join(root, "output", name));
     const data = await readFile(found);
     const key = await shelve(root, "output", t.id, data);
-    const clone = c.webp_plugin ? await companion(c, route, route.pair, root, found, t.id, key) : undefined;
+    const clone = c.webp_plugin ? await companion(c, root, found, t.id, key, beforePair) : undefined;
     signal.throwIfAborted();
     await send(data, basename(key));
-    // Both catch directories are transient: the shelf keeps the copies, so each directory
-    // the graph exports into is left as the previous run found it. Nothing else in either
-    // one is touched. Only a posted wish is cleared this way — a failed or cancelled run
-    // leaves its own files where the graph wrote them, and nothing is ever claimed from a
-    // file that was already there.
-    await release(found);
-    if (clone) await release(clone.path);
-    // Recorded only for a wish that was actually posted.
+    // Nothing here moves, renames or removes anything inside ComfyUI's tree: the graph's step
+    // wrote those files and they stay where it wrote them. The shelf holds the copies, which is
+    // the only place this app curates, and the one file it staged into ComfyUI's input directory
+    // is the one file it takes back.
+    // Recorded again now that it is real: the posted copy, the untouched one and the name the
+    // graph exported under.
     record(root, {
-      at: Date.now(),
-      id: t.id,
-      route: t.body.route ?? "",
+      ...attempt,
       delivery: key,
       source: clone?.key ?? null,
       // The name the graph exported under, kept so the file beside it can be found again.
       exported: basename(found, extname(found)),
-      output: route.output,
-      pair: route.pair ?? null,
+      status: "sent",
+      error: null,
     });
+  } catch (reason) {
+    // The row stays behind with the reason, so the failure outlives the ephemeral notice the
+    // wisher dismissed and the queue row that is emptied when a wish ends. A ledger write is never
+    // worth failing a wish over, and this one must not turn into a second failure.
+    const why = reason instanceof Error ? reason.message : String(reason);
+    record(root, { ...attempt, delivery: "", source: null, exported: "", status: "failed", error: why.slice(0, 400) });
+    throw reason;
   } finally {
     await unlink(file);
     if (staged) unstage(staged.staged);
@@ -284,25 +330,27 @@ export async function render(
 
 // With `webp_plugin` on, the graph clones the delivery file into an untouched image of the
 // same name. That clone is what a workflow taking an image should be handed, so it joins the
-// shelf under the same request id, and its path comes back so the directory holding it is
-// emptied once the wish has been posted. `pair` names that directory only when the graph
+// shelf under the same request id. `pair` names the directory it sits in only when the graph
 // writes it elsewhere; without it the clone sits beside the delivery file, which is what a
-// single-directory graph export produces, so a first-time operator needs one directory and
-// one line of YAML. The delivery file itself is skipped when matching by name.
+// single-directory graph export produces, so a first-time operator needs one directory and one
+// line of YAML. The delivery file itself is skipped when matching by name.
 async function companion(
   c: Settings,
-  route: Workflow,
-  pair: string | undefined,
   root: string,
   found: string,
   id: string,
   key: string,
+  before: Map<string, string>,
 ): Promise<{ path: string; key: string }> {
   const stem = basename(found, extname(found));
-  const directory = resolve(c.comfy_dir, pair ?? route.output);
+  const directory = resolve(c.comfy_dir, c.pair ?? c.output);
   const source = readdirSync(directory, { withFileTypes: true })
     .filter((e) => e.isFile() && e.name !== basename(found) && basename(e.name, extname(e.name)) === stem)
-    .map((e) => join(directory, e.name));
+    .map((e) => join(directory, e.name))
+    // Only what this run wrote. Matching on the name alone would hand an upscale an earlier run's
+    // file the moment the graph repeated a name, which is exactly the mistake that looks like the
+    // graph having produced nothing.
+    .filter((path) => before.get(basename(path)) !== stamp(path));
   if (source.length !== 1) throw new Error("Expected one source copy beside " + found);
   const data = await readFile(source[0]!);
   const copy = "output/" + id + "." + imageType(data);
@@ -318,21 +366,46 @@ export type Wish = {
   id: string;
   at: number;
   route: string;
+  // Who wished, so a room's history reads as a room's history.
+  usr: string;
+  // The wording that was rendered, and every answer that went with it, kept as the labels that
+  // were pressed — the same form the questions store them in.
+  prompt: string;
+  choices: string;
+  // The posted copy, and the untouched one a later img2img wish is handed. Both are empty until
+  // the wish has been posted: the row is written when the graph is handed over, so a wish that
+  // never rendered is still in the ledger.
   delivery: string;
   source: string | null;
   exported: string;
   output: string;
   pair: string | null;
+  status: "rendering" | "sent" | "failed";
+  error: string | null;
 };
+
+// A shelf written before a column existed keeps its rows and gains the column, exactly the way the
+// queue's ledger does: upgrading never asks anybody to throw away a shelf of published wishes.
+const added = [
+  ["usr", "usr TEXT NOT NULL DEFAULT ''"],
+  ["prompt", "prompt TEXT NOT NULL DEFAULT ''"],
+  ["choices", "choices TEXT NOT NULL DEFAULT '{}'"],
+  ["status", "status TEXT NOT NULL DEFAULT 'rendering'"],
+  ["error", "error TEXT"],
+] as const;
 
 function openWishes(root: string) {
   const db = new Database(join(root, "wishes.sqlite"), { create: true });
   db.run("PRAGMA locking_mode = EXCLUSIVE");
+  db.run("PRAGMA busy_timeout = 5000");
   db.run("PRAGMA journal_mode = WAL");
   db.run(`CREATE TABLE IF NOT EXISTS wishes (
     id TEXT PRIMARY KEY, at INTEGER NOT NULL, route TEXT NOT NULL, delivery TEXT NOT NULL,
     source TEXT, exported TEXT NOT NULL, output TEXT NOT NULL, pair TEXT
   )`);
+  for (const [name, ddl] of added)
+    if (!db.query("SELECT 1 AS one FROM pragma_table_info('wishes') WHERE name=?").get(name))
+      db.run("ALTER TABLE wishes ADD COLUMN " + ddl);
   return db;
 }
 
@@ -341,19 +414,29 @@ function openWishes(root: string) {
 function record(root: string, line: Wish) {
   const db = openWishes(root);
   try {
-    db.run("INSERT OR REPLACE INTO wishes VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
-      line.id,
-      line.at,
-      line.route,
-      line.delivery,
-      line.source,
-      line.exported,
-      line.output,
-      line.pair,
-    ]);
+    db.run(
+      `INSERT OR REPLACE INTO wishes
+       (id, at, route, delivery, source, exported, output, pair, usr, prompt, choices, status, error)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        line.id,
+        line.at,
+        line.route,
+        line.delivery,
+        line.source,
+        line.exported,
+        line.output,
+        line.pair,
+        line.usr,
+        line.prompt,
+        line.choices,
+        line.status,
+        line.error,
+      ],
+    );
   } catch (reason) {
-    // The wish has already been delivered and its catch directories are already empty:
-    // losing a history row is worth reporting, not worth failing the wish over.
+    // A ledger row is worth reporting, never worth failing a wish over: the wish has already been
+    // delivered by now, and a row written to say a wish failed must not become a second failure.
     console.error("wish history write failed:", reason instanceof Error ? reason.message : reason);
   } finally {
     db.close();
@@ -365,7 +448,10 @@ export function readWishes(root: string): Wish[] {
   const db = openWishes(root);
   try {
     return db
-      .query("SELECT id, at, route, delivery, source, exported, output, pair FROM wishes ORDER BY at, id")
+      .query(
+        `SELECT id, at, route, delivery, source, exported, output, pair, usr, prompt, choices, status, error
+         FROM wishes ORDER BY at, id`,
+      )
       .all() as Wish[];
   } finally {
     db.close();

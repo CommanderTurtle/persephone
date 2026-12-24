@@ -45,6 +45,9 @@ export class Gateway {
     private run: Run,
     private gate: typeof classify = classify,
     private pairing?: Pairing,
+    // Whether another service on this machine currently holds the model this profile answers from.
+    // Injected, because a connector that serves one box without a GPU handoff has no reason to ask.
+    private renderHeld: () => boolean = () => false,
   ) {}
 
   private keys(m: Message) {
@@ -172,6 +175,16 @@ export class Gateway {
     };
     deadline.addEventListener("abort", expire, { once: true });
     try {
+      // A second service on this machine may have taken the model this profile answers from — the wish
+      // bot stops it for the length of a render. Asking it anything in that window can only fail, so
+      // the person is told, the request is kept, and the same words from the same person are not said
+      // back twice. Nothing waits in a queue: a follow-up is the whole of what is asked of them. The
+      // gate is behind this because it would ask that same absent model too.
+      if (this.p.kind === "discord-public" && this.p.renderBusy && this.renderHeld()) {
+        this.queue = this.queue.filter((q) => q.sender !== m.sender);
+        if (this.state.keep(m)) await this.note(m, this.p.renderBusy);
+        return;
+      }
       const personal = this.p.kind === "personal" ? this.p : undefined;
       const gated = !personal || needsGate(personal, m);
       const decision = gated ? await this.gate(this.p.gate, m.text, secret, signal) : "";

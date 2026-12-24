@@ -22,6 +22,11 @@ const savedAspect = "1:1 (Square)";
 const asking = "a lighthouse at dusk";
 const settled = asking + " in fog";
 const described = "storm light on the rocks";
+// What the two workflows say out loud. None of these is a sentence the app could have built in by
+// itself: they are configured here, so an expectation that sees them proves the words came from YAML.
+const announced = "wished upon a wishing star 🌠";
+const delivered = "'s wish turned real 💫";
+const gaveUp = "ran out of luck this time";
 
 // What ComfyUI's own "Save (API Format)" writes for that graph: one entry per node id, its class and
 // the inputs its widgets carry, connections as `[id, slot]`. A wish replaces values inside this and
@@ -54,12 +59,18 @@ const raw = {
   comfy_dir: ".",
   comfy_url: "http://127.0.0.1:8188",
   input_dir: "input/persephone",
+  // Both watch directories belong to the file: one shelf of wishes is watched in one place, and the
+  // untouched clone a later img2img wish is handed sits in the second.
+  output: "out",
   webp_plugin: true,
+  pair: "pre",
   max_image_mb: 40,
   rate: { minutes: 20, max_per_window: 4 },
   // One instruction set for the file, the same shape an operator writes: the enhancer is a feature,
   // not a per-workflow dialect.
   suggest_text: "Polish this wording, then stop.",
+  // One of the two ways an admin can be named: the wisher's own Discord id.
+  admins: ["20"],
 
   categories: [
     { id: "imagine", criteria: "Make a new image from a description." },
@@ -71,8 +82,7 @@ const raw = {
       workflow: "gen.json",
       weekly: 14,
       success: ["imagine", "draw"],
-      output: "out",
-      pair: "pre",
+      post: { start: announced, end: delivered, fail: gaveUp },
       steps: [
         {
           kind: "choice",
@@ -128,8 +138,7 @@ const raw = {
         weekly: 7,
         success: ["upscale"],
         suggest: false,
-      output: "out",
-      pair: "pre",
+        post: { start: announced, end: delivered, fail: gaveUp },
       steps: [
         {
           kind: "choice",
@@ -229,7 +238,8 @@ test("a stray file in the delivery directory is refused, not shelved", async () 
       ...raw,
       comfy_dir: comfyDir,
       comfy_url: comfy.url,
-      workflows: { ...raw.workflows, create: { ...raw.workflows.create, pair: undefined } },
+      // One catch directory, both names in it: the second directory that would hold a clone is off.
+      pair: undefined,
     });
     const t: Ticket = {
       guild: "30",
@@ -247,7 +257,9 @@ test("a stray file in the delivery directory is refused, not shelved", async () 
       render(c, dir, c.workflows.create!, t, new AbortController().signal, async () => {}),
     ).rejects.toThrow("Unexpected file appeared in");
     expect(readdirSync(join(dir, "output"))).toEqual([]); // nothing half-claimed
-    expect(readWishes(dir)).toEqual([]); // and nothing recorded
+    // The attempt is still in the ledger with its reason: a wish that refused to deliver is precisely
+    // the history that has to outlive the notice the wisher dismissed.
+    expect(readWishes(dir).map((w) => [w.status, w.delivery])).toEqual([["failed", ""]]);
   } finally {
     comfy.stop();
     rmSync(dir, { recursive: true, force: true });
@@ -257,7 +269,7 @@ test("a stray file in the delivery directory is refused, not shelved", async () 
 
 test("a graph that clones nothing may not name a pair directory", () => {
   const one = { ...raw, workflows: { only: raw.workflows.create } };
-  expect(() => config.parse({ ...one, webp_plugin: false })).toThrow("Workflow only names pair without webp_plugin");
+  expect(() => config.parse({ ...one, webp_plugin: false })).toThrow("pair names a second directory");
 });
 test("a file whose workflows offer prompt help must say what the enhancer does", () => {
   const { suggest_text: _dropped, ...rest } = raw;
@@ -287,7 +299,8 @@ test("a clone written beside the delivery file is shelved from one catch directo
       ...raw,
       comfy_dir: comfyDir,
       comfy_url: comfy.url,
-      workflows: { ...raw.workflows, create: { ...raw.workflows.create, pair: undefined } },
+      // One catch directory, both names in it: the second directory that would hold a clone is off.
+      pair: undefined,
     });
     const t: Ticket = {
       guild: "30",
@@ -306,9 +319,62 @@ test("a clone written beside the delivery file is shelved from one catch directo
       sent.push(name);
     });
     expect(sent).toEqual([id + ".webp"]); // the webp clone is what gets posted
-    expect(readdirSync(join(comfyDir, "out"))).toEqual([]); // the one directory is emptied
+    // Both names the graph wrote stay in ComfyUI's tree: this app watches, copies and posts, and
+    // never moves or removes what the graph's own step exported.
+    expect(readdirSync(join(comfyDir, "out")).sort()).toEqual(["single.png", "single.webp"]);
     expect(readdirSync(join(dir, "output")).sort()).toEqual([id + ".png", id + ".webp"]);
     expect(readWishes(dir)[0]).toMatchObject({ id, exported: "single", output: "out", pair: null });
+  } finally {
+    comfy.stop();
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(comfyDir, { recursive: true, force: true });
+  }
+});
+
+// The graph's own step reuses names and nothing here prunes the directories it writes, so a lookalike
+// an earlier run left behind must not become the untouched original the next upscale is handed.
+test("an earlier run's lookalike in the pair directory is not the clone", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wish-"));
+  const comfyDir = mkdtempSync(join(tmpdir(), "wish-comfy-"));
+  for (const name of ["out", "pre", "input/persephone"]) mkdirSync(join(comfyDir, name), { recursive: true });
+  writeFileSync(join(comfyDir, "gen.json"), JSON.stringify(doc));
+  initShelf(dir);
+  // The lookalike: the stem this run will export under, under a name the delivery copy does not claim,
+  // left behind by a wish that has long since been posted. Name alone cannot tell the two apart.
+  writeFileSync(join(comfyDir, "pre", "aged.jpg"), png);
+  const comfy = fakeComfy(comfyDir, "aged", "pre");
+  const id = "0123456789abcdef";
+  try {
+    const c = config.parse({ ...raw, comfy_dir: comfyDir, comfy_url: comfy.url });
+    const t: Ticket = {
+      guild: "30",
+      channel: "40",
+      user: "50",
+      id,
+      rev: 1,
+      route: "create",
+      status: "running",
+      submitted: Date.now(),
+      error: null,
+      body: { prompt: "the name came round again", options: {}, route: "create" },
+    };
+    const sent: string[] = [];
+    await render(c, dir, c.workflows.create!, t, new AbortController().signal, async (_data, name) => {
+      sent.push(name);
+    });
+    expect(sent).toEqual([id + ".webp"]);
+    // The fresh png is the untouched original; the jpg that was already sitting there never joins the
+    // shelf, and the row says which of the two an upscale would be handed.
+    expect(readdirSync(join(dir, "output")).sort()).toEqual([id + ".png", id + ".webp"]);
+    expect(readWishes(dir)[0]).toMatchObject({
+      id,
+      exported: "aged",
+      output: "out",
+      pair: "pre",
+      source: "output/" + id + ".png",
+    });
+    expect(readFileSync(join(dir, "output", id + ".png"))).toEqual(png);
+    expect(readFileSync(join(comfyDir, "pre", "aged.jpg"))).toEqual(png);
   } finally {
     comfy.stop();
     rmSync(dir, { recursive: true, force: true });
@@ -332,10 +398,8 @@ test("a graph with no clone posts the single file it exported", async () => {
       webp_plugin: false,
       comfy_dir: comfyDir,
       comfy_url: comfy.url,
-      // Without the clone there is nothing to name: no workflow may point at a pair.
-      workflows: Object.fromEntries(
-        Object.entries(raw.workflows).map(([name, route]) => [name, { ...route, pair: undefined }]),
-      ),
+      // Without the clone there is nothing to name: the second directory is switched off for the file.
+      pair: undefined,
     });
     const t: Ticket = {
       guild: "30",
@@ -354,7 +418,8 @@ test("a graph with no clone posts the single file it exported", async () => {
       sent.push(name);
     });
     expect(sent).toEqual([id + ".png"]);
-    expect(readdirSync(join(comfyDir, "out"))).toEqual([]);
+    // Left exactly where the graph wrote it, which is the whole of the watcher's contract.
+    expect(readdirSync(join(comfyDir, "out"))).toEqual(["plain.png"]);
     expect(readdirSync(join(dir, "output"))).toEqual([id + ".png"]);
     expect(readWishes(dir)[0]).toMatchObject({
       id,
@@ -555,7 +620,12 @@ test("each /wish restates then asks only the open questions, and confirm sends o
     expect(instructions).toEqual(["Polish this wording, then stop."]);
     expect(posted).toHaveLength(0);
     // Answering a question that is not open yet is refused, on the ticket this wish opened.
-    await expect(bot.handle(hit("pick:aspect:0:" + code(t)))).rejects.toThrow("Send the wording again");
+    await expect(bot.handle(hit("pick:aspect:0:" + code(t)))).rejects.toThrow("Settle the wording above first");
+    // The checkpoint has doors now, and the field opens holding the rewrite: adopting what the
+    // enhancer offered used to mean retyping the whole wish under a slash command.
+    expect(ids(first)).toEqual([`keep:${code(t)}`, `write:${code(t)}`, `use:${code(t)}`, `cancel:${code(t)}`]);
+    expect(await bot.modal!(hit(`write:${code(t)}`))).toBe(true);
+    expect(JSON.stringify((modals[0] as { toJSON(): unknown }).toJSON())).toContain("add the hour");
     // A rewrite too long to share one message with the original keeps its own hidden message
     // instead of being sliced off the end of the first.
     await bot.handle(hit("cancel:" + code(t)));
@@ -598,12 +668,15 @@ test("each /wish restates then asks only the open questions, and confirm sends o
     await bot.handle(hit(`seed:seed:${seed}:${code(now)}`));
     now = q.active(p)!;
     expect(now.body.options!.seed).toBe(seed);
-    // The typed question: the control is labelled with the operator's own wording, and the field it
-    // opens is capped where Discord caps a text input. 6000 was refused outright, which is how a
-    // wisher ended up with an error and no way to type anything. Skipping leaves the saved value alone.
+    // A typed question keeps its own words in the body and puts a short affordance on the button: a
+    // button is 80 characters wide and an operator's question is whatever they wrote, and the wish
+    // that ran into that refused to offer any way to answer at all. The body names both doors, and
+    // the field it opens is capped where Discord caps a text input — 6000 was refused outright, which
+    // is how a wisher ended up with an error and nothing to type into. Skipping leaves the value alone.
     view = await bot.handle(hit("status"));
     expect(view.content).toContain("Can you describe the image");
-    expect(labels(view)[`ask:describe:${code(now)}`]).toBe("Can you describe the image?");
+    expect(view.content).toContain("/wish again with it");
+    expect(labels(view)[`ask:describe:${code(now)}`]).toBe("Type an answer");
     expect(await bot.modal!(hit(`ask:describe:${code(now)}`))).toBe(true);
     expect(JSON.stringify((modals[0] as { toJSON(): unknown }).toJSON())).toContain('"max_length":4000');
     await bot.handle(hit(`pick:describe::${code(now)}`));
@@ -616,29 +689,39 @@ test("each /wish restates then asks only the open questions, and confirm sends o
     // The gate already read this exact prompt, so the button answers at once: the
     // announcement is not waiting on another look at the model.
     await bot.handle(hit("confirm:" + code(now)));
-    expect(posted[0]?.content).toContain("🌠");
+    expect(posted[0]?.content).toBe("<@20> " + announced);
     expect(asks).toHaveLength(3); // gate+route, the gate on the resend, then the suggestion
     const job = q.next("30")!;
     expect(job.route).toBe("create");
     await bot.step(job);
     expect(q.get(job.id).status).toBe("sent");
     expect(posted).toHaveLength(2);
+    // The line that carries the picture is the workflow's own, mention first, wish id last — the id
+    // is built in because it is how a later img2img wish names this one back.
+    expect(posted[1]?.content).toBe("<@20> " + delivered + "\n`@" + job.id + "`");
     expect((posted[1]?.files?.[0] as { name?: string } | undefined)?.name).toBe(job.id + ".webp");
-    // Both catch directories are empty again once the post has landed; the shelf keeps both copies.
-    expect(readdirSync(join(comfyDir, "out"))).toEqual([]);
-    expect(readdirSync(join(comfyDir, "pre"))).toEqual([]);
+    // ComfyUI's two directories still hold what its step wrote; the shelf keeps its own copies.
+    expect(readdirSync(join(comfyDir, "out"))).toEqual(["1122334455.webp"]);
+    expect(readdirSync(join(comfyDir, "pre"))).toEqual(["1122334455.png"]);
     expect(readdirSync(join(dir, "output"))).toEqual([job.id + ".png", job.id + ".webp"]);
     expect(lookup(dir, job.id)).toBe("output/" + job.id + ".png"); // an upscale gets the untouched png
     expect(readFileSync(shelfFile(dir, lookup(dir, job.id)))).toEqual(png);
-    // The durable history names what the graph exported under, and where each copy went.
-    expect(readWishes(dir).find((w) => w.id === job.id)).toMatchObject({
+    // The durable history names what the graph exported under, where each copy went, who wished and
+    // what they answered: the queue row is emptied when a wish ends, so this is the only copy of the
+    // wording and the answers that outlives it.
+    const postedRow = readWishes(dir).find((w) => w.id === job.id)!;
+    expect(postedRow).toMatchObject({
       route: "create",
       delivery: "output/" + job.id + ".webp",
       source: "output/" + job.id + ".png",
       exported: "1122334455",
       output: "out",
       pair: "pre",
+      status: "sent",
+      usr: "20",
+      prompt: settled,
     });
+    expect(JSON.parse(postedRow.choices)).toMatchObject({ aspect: "16:9 (Wallpaper)", seed });
     expect(comfy.runs[0]!.prompt["4574"]!.inputs.value).toBe(settled);
     expect(comfy.runs[0]!.prompt["2256"]!.inputs.aspect_ratio).toBe("16:9 (Widescreen)");
     expect(comfy.runs[0]!.prompt["4580"]!.inputs.value).toBe(false);
@@ -680,7 +763,7 @@ test("each /wish restates then asks only the open questions, and confirm sends o
     await bot.step(upJob);
     expect(q.get(upJob.id).status).toBe("sent");
     expect(posted).toHaveLength(4);
-    expect(posted[3]?.content).toContain("wish came true! 💫");
+    expect(posted[3]?.content).toContain(delivered);
     expect((posted[3]?.files?.[0] as { name?: string } | undefined)?.name).toBe(upJob.id + ".webp");
     const second = comfy.runs.at(-1)!;
     // Staged again under this wish's own id, as the untouched png, never the posted webp.
@@ -710,15 +793,15 @@ test("each /wish restates then asks only the open questions, and confirm sends o
 
 // A wish app with its own private state and its own ComfyUI tree, and a fake
 // advisor that always routes to the workflow it is told about.
-function standup(route = "create", deferral?: "starting" | "decoding") {
+function standup(route = "create", deferral?: "starting" | "decoding", suggest = "", stray?: string) {
   const dir = mkdtempSync(join(tmpdir(), "wish-"));
   const comfyDir = mkdtempSync(join(tmpdir(), "wish-comfy-"));
   for (const name of ["out", "pre", "input/persephone"]) mkdirSync(join(comfyDir, name), { recursive: true });
   writeFileSync(join(comfyDir, "gen.json"), JSON.stringify(doc));
   const q = new Queue(dir);
   initShelf(dir);
-  const { client, hit, posted, p } = fixture();
-  const comfy = fakeComfy(comfyDir, "2233445566");
+  const { client, hit, posted, p, modals } = fixture();
+  const comfy = fakeComfy(comfyDir, "2233445566", "pre", true, stray);
   const c = config.parse({ ...raw, comfy_dir: comfyDir, comfy_url: comfy.url });
   const bot = wish(
     c,
@@ -733,7 +816,7 @@ function standup(route = "create", deferral?: "starting" | "decoding") {
         return routes ? { category: route === "create" ? "imagine" : "upscale" } : {};
       },
       async enhance() {
-        return "";
+        return suggest;
       },
     },
     async (_, s, run, _dir, report) => {
@@ -747,6 +830,7 @@ function standup(route = "create", deferral?: "starting" | "decoding") {
     dir,
     comfyDir,
     posted,
+    modals,
     q,
     bot,
     hit,
@@ -811,7 +895,7 @@ test("a machine that is not free yet reassures instead of refusing", async () =>
     const notices = texts.filter((m) => m.includes("still starting back up"));
     expect(new Set(notices.map((m) => m.match(/<@(\d+)>/)?.[1]))).toEqual(new Set(["20", "90"]));
     expect(notices).toHaveLength(2);
-    expect(texts.filter((m) => m.includes("wish came true! 💫"))).toHaveLength(2);
+    expect(texts.filter((m) => m.includes(delivered))).toHaveLength(2);
   } finally {
     w.close();
   }
@@ -858,7 +942,9 @@ test("a file an earlier run left in the catch directory is never claimed by this
     const job = q.next("30")!;
     await bot.step(job);
     expect(q.get(job.id).status).toBe("sent");
-    expect(readdirSync(join(comfyDir, "out"))).toEqual(["1122334455.webp"]); // only this run's file left
+    // The earlier run's file is still there and so is this run's: nothing inside ComfyUI's tree moves,
+    // and only what appeared after submission was ever claimed.
+    expect(readdirSync(join(comfyDir, "out")).sort()).toEqual(["1122334455.webp", "2233445566.webp"]);
     expect(lookup(dir, job.id)).toBe("output/" + job.id + ".png");
   } finally {
     w.close();
@@ -1032,4 +1118,204 @@ test("a saved editor document is refused by name, with the way to export it besi
   writeFileSync(join(comfyDir, "gen.json"), JSON.stringify({ 4574: { value: savedDraft } }));
   expect(() => patched(c, c.workflows.create!, { prompt: asking }, "aabbccddeeff0011")).toThrow(/class and inputs/);
   rmSync(comfyDir, { recursive: true, force: true });
+});
+
+// A question is allowed to be as long as the operator wrote it, because it is read in the message body;
+// only the button that opens the field is held to the width a button has. When that was not so, a wish
+// whose description question ran long crashed on the way to asking — a perfectly good workflow, and a
+// button that answered nothing.
+test("a typed question is not asked to fit inside a button", () => {
+  const long = "Help Describe the Image you're Upscaling (Optional) (Use /wish again with the text, and then some more)";
+  // The same question an operator wrote, in the place it really sits: nothing about the workflow
+  // changes except the length of what it asks for.
+  const words = (step: Record<string, unknown>) => (step.name === "describe" ? { ...step, question: long } : step);
+  const wide = (step: Record<string, unknown>) => (step.name === "describe" ? { ...step, button: long } : step);
+  const c = config.parse({
+    ...raw,
+    workflows: { ...raw.workflows, upscale: { ...raw.workflows.upscale, steps: raw.workflows.upscale.steps.map(words) } },
+  });
+  const asked = c.workflows.upscale!.steps[1] as Extract<Step, { kind: "text" }>;
+  expect(asked.question).toBe(long);
+  expect(asked.button).toBe("Type an answer");
+  // The button is the only part with a width, and the file says so at load instead of failing the
+  // wisher at the button, which is where this one used to end up.
+  const tooWide = config.safeParse({
+    ...raw,
+    workflows: {
+      ...raw.workflows,
+      upscale: { ...raw.workflows.upscale, steps: raw.workflows.upscale.steps.map(wide) },
+    },
+  });
+  expect(tooWide.error?.issues[0]?.path).toEqual(["workflows", "upscale", "steps", 1, "button"]);
+  expect(tooWide.success).toBe(false);
+});
+
+// What a workflow says out loud when its YAML says nothing about posts. An operator who writes none of
+// the three lines gets exactly what every wish said before any of this could be configured.
+test("a file that names no post texts gets the words every wish used to say", () => {
+  const quiet = {
+    ...raw,
+    workflows: Object.fromEntries(
+      Object.entries(raw.workflows).map(([name, route]) => [name, { ...route, post: undefined }]),
+    ),
+  };
+  expect(config.parse(quiet).workflows.create!.post).toEqual({
+    start: "wished upon a star! 🌠",
+    end: "'s wish came true! 💫",
+    fail: "wish did not render — send it again",
+  });
+});
+
+// The checkpoint between the enhancer's rewrite and the first question used to have one door: retype
+// the whole wish under the slash command. Now every way of settling it is a press, and the field opens
+// holding the wording on offer, so taking the rewrite is editing a sentence instead of copying one.
+test("the wording checkpoint settles on a press", async () => {
+  const w = standup("create", undefined, "add the hour");
+  const { bot, hit, q, p, modals } = w;
+  try {
+    const first = await bot.handle(hit("wish", { prompt: asking }));
+    let t = q.active(p)!;
+    expect(t.body.stage).toBe("restatement");
+    expect(ids(first)).toEqual([`keep:${code(t)}`, `write:${code(t)}`, `use:${code(t)}`, `cancel:${code(t)}`]);
+    // The field opens holding the rewrite, and an empty field is the wisher's own wording, which is
+    // what the field says an empty one means.
+    expect(await bot.modal!(hit(`write:${code(t)}`))).toBe(true);
+    expect(JSON.stringify((modals[0] as { toJSON(): unknown }).toJSON())).toContain("add the hour");
+    await bot.handle(hit(`wrote:${code(t)}`, { text: "" }));
+    t = q.active(p)!;
+    expect(t.body).toMatchObject({ prompt: asking, stage: "wizard" });
+    expect(t.body.suggestion).toBeUndefined(); // the rewrite is spent once it has been settled
+    // Take the rewrite as written.
+    await bot.handle(hit("cancel:" + code(t)));
+    await bot.handle(hit("wish", { prompt: asking }));
+    t = q.active(p)!;
+    await bot.handle(hit(`use:${code(t)}`));
+    expect(q.active(p)!.body).toMatchObject({ prompt: "add the hour", stage: "wizard" });
+    // Or keep the wording that was sent, without retyping a word of it.
+    await bot.handle(hit("cancel:" + code(q.active(p)!)));
+    await bot.handle(hit("wish", { prompt: asking }));
+    t = q.active(p)!;
+    await bot.handle(hit(`keep:${code(t)}`));
+    expect(q.active(p)!.body).toMatchObject({ prompt: asking, stage: "wizard" });
+    // Typing over the field is the fourth way, and the words win.
+    await bot.handle(hit("cancel:" + code(q.active(p)!)));
+    await bot.handle(hit("wish", { prompt: asking }));
+    t = q.active(p)!;
+    await bot.handle(hit(`wrote:${code(t)}`, { text: settled }));
+    expect(q.active(p)!.body).toMatchObject({ prompt: settled, stage: "wizard" });
+    // A question answered before the wording is settled is still refused: the checkpoint comes first.
+    await bot.handle(hit("cancel:" + code(q.active(p)!)));
+    await bot.handle(hit("wish", { prompt: asking }));
+    t = q.active(p)!;
+    await expect(bot.handle(hit(`pick:aspect:1:${code(t)}`))).rejects.toThrow("Settle the wording above first");
+  } finally {
+    w.close();
+  }
+});
+
+// A render that gave up used to leave the room with nothing but the wisher's own announcement, which is
+// how "it ran but nothing was posted" reads from the channel. The workflow's own line goes out
+// addressed, and the reason stays where the operator reads it: the log, and the row /status reads back.
+test("a wish that rendered nothing says so in the room", async () => {
+  const w = standup("create", undefined, "", "unrelated.png");
+  const { bot, hit, q, p, posted } = w;
+  try {
+    const t = await asked(w);
+    await bot.handle(hit(`confirm:${code(t)}`));
+    const job = q.next("30")!;
+    await bot.step(job);
+    expect(q.get(job.id).status).toBe("failed");
+    expect(q.get(job.id).error).toContain("file appeared in");
+    expect(posted.at(-1)?.content).toBe("<@20> " + gaveUp + " · `@" + job.id + "`");
+  } finally {
+    w.close();
+  }
+});
+
+// A graph whose own step wrote no delivery copy is a failed wish, and it says which directory stayed
+// empty. Waiting for a file that will never come is the operator's problem to read about, not the
+// wisher's to guess at.
+test("a graph that exports nothing names the directory that stayed empty", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wish-"));
+  const comfyDir = mkdtempSync(join(tmpdir(), "wish-comfy-"));
+  for (const name of ["out", "pre", "input/persephone"]) mkdirSync(join(comfyDir, name), { recursive: true });
+  writeFileSync(join(comfyDir, "gen.json"), JSON.stringify(doc));
+  initShelf(dir);
+  // A run that loads its models, writes its clone and never writes the posted copy: the shell step
+  // failed on the way, and ComfyUI still called the prompt a success.
+  const comfy = fakeComfy(comfyDir, "quiet", "pre", false);
+  try {
+    const c = config.parse({ ...raw, comfy_dir: comfyDir, comfy_url: comfy.url });
+    const t: Ticket = {
+      guild: "30",
+      channel: "40",
+      user: "50",
+      id: "0123456789abcdef",
+      rev: 1,
+      route: "create",
+      status: "running",
+      submitted: Date.now(),
+      error: null,
+      body: { prompt: "quiet please", options: {}, route: "create" },
+    };
+    // The watcher polls ComfyUI over HTTP until the service deadline, and neither clock is injectable:
+    // this is the one place the test runs a real one, ended after the wait has had a look or two.
+    const cancel = new AbortController();
+    const timer = setTimeout(() => cancel.abort(), 400);
+    try {
+      await expect(render(c, dir, c.workflows.create!, t, cancel.signal, async () => {})).rejects.toThrow(
+        "Nothing new was exported into",
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+    expect(readdirSync(join(dir, "output"))).toEqual([]); // nothing claimed from the other directory
+    expect(readWishes(dir)).toHaveLength(1); // and the attempt is in the ledger with its reason
+    expect(readWishes(dir)[0]).toMatchObject({
+      status: "failed",
+      usr: "50",
+      prompt: "quiet please",
+      delivery: "",
+    });
+    expect(readWishes(dir)[0]!.error).toContain("Nothing new was exported into");
+  } finally {
+    comfy.stop();
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(comfyDir, { recursive: true, force: true });
+  }
+});
+
+// `/limits` moves the line the counters count from, which is everything a reset has ever needed to be:
+// the person starts from zero at once, and not one wish, picture or `@id` is touched to do it.
+test("an admin clears somebody's usage without deleting a wish", async () => {
+  const w = standup();
+  const { bot, hit, q, p } = w;
+  try {
+    const used: string[] = [];
+    for (let n = 0; n < 4; n++) {
+      const earlier = q.submit(q.create(p, { prompt: "earlier " + n, route: "create", options: {} }), "create", 14);
+      used.push(earlier.id);
+      q.move(q.move(q.move(earlier, "running"), "sending"), "sent");
+    }
+    const t = await asked(w);
+    await expect(bot.handle(hit(`confirm:${code(t)}`))).rejects.toThrow("4 wishes per 20 minutes");
+    // Anyone may see where they stand; only the configured names may clear it.
+    expect(String((await bot.handle(hit("limits", {}))).content)).toContain(
+      "Your usage: 4 of 4 wishes in the last 20 minutes",
+    );
+    await expect(
+      bot.handle(hit("limits", { user: { id: "20", username: "asker" } }, "90")),
+    ).rejects.toThrow("configured admins");
+    const cleared = await bot.handle(hit("limits", { user: { id: "20", username: "asker" } }));
+    expect(String(cleared.content)).toContain("starts from zero");
+    expect(String(cleared.content)).toContain("4 of 4 wishes in the last 20 minutes");
+    // Nothing was deleted: every one of those wishes is still a row of its own, still sent.
+    expect(used.map((id) => q.get(id).status)).toEqual(["sent", "sent", "sent", "sent"]);
+    expect(q.recent(p, 20)).toBe(0);
+    expect(q.weekly(p, "create")).toBe(0);
+    // The wish that was refused a moment ago is accepted now, on the same draft.
+    expect((await bot.handle(hit(`confirm:${code(t)}`))).content).toContain("Wish submitted");
+  } finally {
+    w.close();
+  }
 });

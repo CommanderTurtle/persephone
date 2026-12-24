@@ -74,6 +74,9 @@ export class State {
         "CREATE TABLE IF NOT EXISTS turns (sender TEXT, at INTEGER)",
         "CREATE INDEX IF NOT EXISTS turns_window ON turns(sender, at DESC)",
         "CREATE TABLE IF NOT EXISTS logs (room TEXT, id TEXT, at INTEGER, PRIMARY KEY(room,id))",
+        // An addressed message that arrived while the model was elsewhere: kept by sender and wording,
+        // so the same person asking the same thing again is one held request and not two.
+        "CREATE TABLE IF NOT EXISTS held (key TEXT PRIMARY KEY, room TEXT, sender TEXT, text TEXT, at INTEGER, expires INTEGER)",
         // The channel text lives in dated Markdown under archive/, where rg can reach it; only the
         // claimed ids stay here, so a restart that catches up files nothing twice.
         "DROP TABLE IF EXISTS history",
@@ -90,6 +93,7 @@ export class State {
     this.db.run("DELETE FROM seen WHERE expires<=?", [now]);
     this.db.run("DELETE FROM turns WHERE at<=?", [now - Math.max(this.window, 3600000)]);
     this.db.run("DELETE FROM logs WHERE at<=?", [now - this.ttl]);
+    this.db.run("DELETE FROM held WHERE expires<=?", [now]);
     this.log?.prune(now);
   }
   blocked(m: Message, now = Date.now()) {
@@ -115,6 +119,23 @@ export class State {
     const until = held.first + window;
     this.db.run("INSERT OR REPLACE INTO blocked VALUES (?,?)", [sender, until]);
     return until;
+  }
+  /**
+   * File an addressed message that could not be answered, once per person and wording: the first
+   * copy says so out loud, an exact repeat is already kept and stays quiet. Kept for a day, which is
+   * how long a follow-up is still the same request rather than a new one.
+   */
+  keep(m: Message, now = Date.now()) {
+    return (
+      this.db.run("INSERT OR IGNORE INTO held VALUES (?,?,?,?,?,?)", [
+        digest(room(m), m.sender, m.text),
+        m.thread ?? m.room,
+        digest(m.sender),
+        m.text.slice(0, 2000),
+        now,
+        now + day,
+      ]).changes === 1
+    );
   }
   claim(m: Message) {
     return (

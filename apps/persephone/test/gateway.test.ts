@@ -522,3 +522,86 @@ test("a public window answers up to the cap, then mutes the sender with one 🐢
     state.close();
   }
 });
+
+// A wish bot on the same machine stops the model this profile answers from for the length of a render.
+// A ping inside that window gets the sentence instead of a turn that can only fail, the request is kept,
+// and the same words from the same person do not become two held requests. Nothing queues behind it:
+// the next ping after the model is back is answered normally, and the gate is never asked, because the
+// gate would have to ask that same absent model.
+test("a held model answers its own way, once per wording, and asks the gate nothing", async () => {
+  using dir = temp();
+  const rendering = config.parse({ profiles: [{ ...raw, renderBusy: "Someone is generating; try again in a sec." }] })
+    .profiles[0] as Public;
+  const state = new State(dir.path, rendering);
+  try {
+    const outputs: string[] = [];
+    let runs = 0;
+    let gated = 0;
+    let asked = 0;
+    const busy = new Gateway(
+      rendering,
+      {
+        ...io,
+        async send(_m, text) {
+          outputs.push(text);
+        },
+      },
+      state,
+      async (m) => {
+        runs++;
+        return { text: "answer " + m.id };
+      },
+      async () => {
+        gated++;
+        return "";
+      },
+      undefined,
+      () => {
+        asked++;
+        return true;
+      },
+    );
+    await busy.receive(msg);
+    await busy.receive({ ...msg, id: "2" }); // the same wording, a second later
+    await busy.idle();
+    expect(runs).toBe(0);
+    expect(gated).toBe(0);
+    expect(asked).toBe(2); // every ping asks, so an answer resumes the moment the model does
+    expect(outputs).toEqual(["Someone is generating; try again in a sec."]);
+    // The kept row is the durable half of the answer: it lives in the profile's own database, where
+    // an operator reads it, and it ages out when it stops being the same request. A person is stored
+    // as a digest there, exactly as in the mute and rate tables.
+    const kept = state.db
+      .query<{ room: string; sender: string; text: string }, []>("SELECT room, sender, text FROM held")
+      .all();
+    expect(kept.map(({ room, text }) => ({ room, text }))).toEqual([{ room: "R", text: "hello" }]);
+    expect(kept[0]!.sender).toMatch(/^[0-9a-f]{64}$/);
+    const free = new Gateway(
+      rendering,
+      {
+        ...io,
+        async send(_m, text) {
+          outputs.push(text);
+        },
+      },
+      state,
+      async (m) => {
+        runs++;
+        return { text: "answer " + m.id };
+      },
+      async () => {
+        gated++;
+        return "";
+      },
+      undefined,
+      () => false,
+    );
+    await free.receive({ ...msg, id: "3" });
+    await free.idle();
+    expect(runs).toBe(1);
+    expect(gated).toBe(1);
+    expect(outputs).toEqual(["Someone is generating; try again in a sec.", "answer 3"]);
+  } finally {
+    state.close();
+  }
+});

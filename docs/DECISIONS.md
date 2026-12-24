@@ -2928,3 +2928,10 @@ Wish's standalone worker can coordinate its two operator-designated service
 panes. It takes fixed service argv from trusted local configuration; no user
 or model text becomes terminal input. Neither app exposes an HTTP endpoint
 or receives a collaboration capability.
+
+Wish never touches ComfyUI's own tree. The graph's last step writes the catch directories and the
+app watches for exactly what appears after submission, so a graph that works in the editor cannot be
+broken by a serving configuration, and a run that exports nothing fails with the reason named instead
+of holding the GPU to its deadline. A messaging profile on the same machine may ask Wish's
+machine-wide handoff lock before spending a turn (`renderBusy`): while it is held, the addressed
+message gets one configured sentence and is kept once per wording, never queued behind the render.

@@ -61,6 +61,11 @@ runs separately. The only stop action is one gentle Ctrl+C per service.
 One handoff per account is allowed. A private lock, a recovery checkpoint and the
 Basalt reload hold live under `~/.local/state/persephone-wish`, so several bot ids
 sharing one ComfyUI and one Basalt take turns instead of fighting over the GPU.
+That directory is fixed and deliberately not a configuration key: a messaging profile
+on the same machine asks the same lock before spending a turn (`renderBusy`, in
+[the connector](../../persephone/README.md#discord-public)) without either service being
+told where the other keeps it. Two independent GPU handoffs on one account therefore mean
+two users or two machines, not a second directory.
 Restart Wish with the same settings and panes to complete cleanup without replaying
 generation or posting. If shutdown stalls, the pane changes or startup is ambiguous,
 inspect both services yourself: Wish will not repeat Ctrl+C, run over an unverified

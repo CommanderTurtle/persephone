@@ -4,6 +4,8 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { agent } from "./agent.ts";
+// The wish app's machine-wide GPU handoff: while it is taken, a public profile answers its own way.
+import { busy } from "../../ai/wish-upon-a-star/supervisor/state.ts";
 import { prepare, runApp, type AppHandle } from "./apps.ts";
 import { readManifest } from "./manifest.ts";
 import { stringify } from "yaml";
@@ -132,6 +134,20 @@ async function serve(selected: Profile[], root: string, omp: string, apps: AppHa
       if (stop.signal.aborted) return done();
       stop.signal.addEventListener("abort", () => done(), { once: true });
     });
+  // A public profile that names `renderBusy` asks the wish app's machine-wide handoff whether the GPU
+  // is taken. A handoff directory this connector cannot read is not the connector's problem to fail
+  // on: answer as if it were free, and say once, loudly, why the check is off.
+  let renderProbe = true;
+  const renderHeld = () => {
+    try {
+      return busy();
+    } catch (e) {
+      if (renderProbe)
+        console.error("Not checking whether the image GPU is busy: " + (e instanceof Error ? e.message : String(e)));
+      renderProbe = false;
+      return false;
+    }
+  };
   const tasks = [
     ...selected.map(async (p) => {
     try {
@@ -140,7 +156,7 @@ async function serve(selected: Profile[], root: string, omp: string, apps: AppHa
       const state = new State(root, p);
       const pairs =
         p.kind === "personal" && p.messaging && !p.messaging.allUsers ? new Pairing(root, p) : undefined;
-      const gateway = new Gateway(p, io, state, agent(omp, p, state, io), undefined, pairs);
+      const gateway = new Gateway(p, io, state, agent(omp, p, state, io), undefined, pairs, renderHeld);
       await gateway.listen(stop.signal);
     } catch (e) {
       if (!stop.signal.aborted) {

@@ -89,6 +89,16 @@ profiles:
       minutes: 20
       maxPerWindow: 4
 
+    # A second service on this machine can hold the model this profile answers from — a wish bot
+    # stopping it for the length of a render is the usual case. While it has it, an addressed message
+    # is answered with this sentence instead of a turn that could only fail, and it is kept for a day
+    # so the room can be told a follow-up is needed; the same wording from the same person is kept
+    # once, so pressing again is not read as a second request. Nothing queues behind it: the next
+    # message after the model is back is answered normally. Omit this and the profile never asks
+    # what else is using the machine, exactly as before.
+    # renderBusy: Someone is generating a picture on this machine right now — ping me again once it
+    # is up and I'll answer fresh.
+
     # The gate classifies an inbound request before OMP sees it. Unnamed here, so every
     # admitted sender uses the profile's access; a personal profile may restrict by sender.
     gate:

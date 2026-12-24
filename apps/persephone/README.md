@@ -142,7 +142,7 @@ undo writes or revoke work already dispatched to another service.
 
 See [docs/yamls/discord-public-example.yaml](../../docs/yamls/discord-public-example.yaml). Merge its
 profile into your config, replace IDs and paths, and **remove** the optional `gate`, `shelves`,
-`memoryDays`, `cards`, `drawings`, `mcp`, `computer` or `limit` you don't need. The example
+`memoryDays`, `cards`, `drawings`, `mcp`, `computer`, `limit` or `renderBusy` you don't need. The example
 deliberately opts in to thirty days of channel memory and a guest desktop. Use a separate
 application and bot token for each profile. For example:
 
@@ -176,6 +176,19 @@ capped at 8 KiB. Nothing is stored by doing it.
 runs, on the same Send Messages grant as the reply; set it false to stay quiet until the
 answer lands. A 👀 reaction on the triggering message comes with `reactions` (default
 true), and both are replaced by ❌ or ✅ on the way out, so a slow turn is never silent.
+
+`renderBusy` (unset by default) is for a machine where a second service holds the model this
+profile answers from — a [Wish](../ai/wish-upon-a-star/README.md) bot stopping Basalt for the
+length of a render is the usual case, and it exposes that handoff at a fixed path the connector
+already knows. While it is held, an addressed message is answered with this sentence instead of a
+turn that could only fail, and the message is kept for a day: the room got the sentence, and
+`agent.<id>/state.sqlite`'s `held` table keeps who asked what, deduped by sender and wording. That
+is a record, not a retry queue — nothing resends it on its own, and the person's next ping after the
+model is back is answered normally. The handoff is asked per message and never cached, so the profile
+comes back by itself the moment the render posts. The gate is behind the check, because the gate
+would have to ask that same absent model. Unset, the connector never asks what else is using the
+machine and behaves exactly as it did. A handoff directory this process cannot read fails open: the
+profile answers as before and says once on stderr why the check is off.
 
 `memoryDays` (default 0) files the channel log as Markdown: one directory per channel or
 thread and one file per UTC day under `agent.<id>/archive/`, each entry a

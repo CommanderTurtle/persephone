@@ -62,15 +62,40 @@ suggest_text: |-
 comfy_dir: /srv/comfy
 comfy_url: http://127.0.0.1:8188 # loopback only; the graph is POSTed to /prompt
 input_dir: input/persephone # an upload or @tag is copied in here under the request id
-# Set when your own last step clones the exported file into an untouched image of the same
-# name — a webp clone of a png, say. The clone is what a later route taking an image is
-# handed, under the same @tag. Leave it false when the graph exports one file: then that
-# file is everything, and no workflow may name a `pair` directory.
+# The one pair of directories every graph in this file exports into, resolved from `comfy_dir`:
+# `output` catches the copy that is posted, `pair` catches the untouched original left under the same
+# name for whichever workflow takes an image. A fact about the file rather than about a graph, because
+# the shelf is one shelf — a wish is looked for in exactly one place whatever produced it. The graph's
+# own last step writes both; Persephone only ever watches and copies, never renaming, moving or
+# deleting a file inside ComfyUI's tree, so curating those directories stays yours (a Remove-Item at
+# the end of the shell step, or nothing at all). The shelf keeps a copy of each under the request id
+# and records every posted wish in wishes.sqlite beside them.
+#
+# Exactly one file appearing in `output` after the wish is submitted is the picture the room is shown
+# and the one `@id` names afterwards; the untouched original is found beside it by name in `pair`. Two
+# fresh files, or a name that isn't this wish's, fails the wish saying which file — that is a graph
+# writing somewhere else, or somebody else's run, and posting either would put a stranger's picture in
+# the channel. A run that finishes without exporting anything is noticed the moment its own history
+# answers, so a wish that can never land says so and frees the GPU instead of holding it to the
+# deadline.
+output: output/create-out
+pair: output/create-src
+# On when your own last step clones the exported copy into an untouched image of the same name — a
+# webp clone of a png, say. That shared name is what makes one published wish addressable as two
+# files: the copy that was posted, and the original a later img2img wish is handed. With `pair` also
+# set the clone sits in the second directory; without it both names are written side by side in
+# `output`, which is why the posted extension has to be believed in that one case. Off, the file the
+# graph exported is the whole picture, and `pair` has to go as well.
 webp_plugin: true
 max_image_mb: 40
 
 # Per person, per room. Not an availability gate: the bot is always up.
 rate: { minutes: 20, max_per_window: 4 }
+
+# Discord ids allowed to clear somebody's usage. `/limits` is everyone's own standing;
+# `/limits @someone` (or a name, or a bare id) is only answered for the ids listed here, and it
+# zeroes that person's windows without deleting a single wish they made.
+admins: ["100000000000000001"]
 
 # Said when Basalt is mid-decode for someone else: the wish is retried on retry_seconds.
 busy: "I'm sorry, another user is generating. No worries, it'll try again in a minute or two — just bear with me."
@@ -107,6 +132,16 @@ supervisor:
 # takes an image. Both catch directories are emptied again once the wish has been posted, so
 # a finished run leaves nothing behind in them; the shelf keeps every copy, and records each
 # posted wish in wishes.sqlite beside them.
+#
+# Your last step writes those two directories and Persephone never moves a file ComfyUI produced,
+# so the graph stays the whole of what a wish is and nothing here can break it. Of what lands in
+# `output`, the file whose extension matches the wisher's own upload — png for a png, webp for a
+# webp — is what the room is shown and what `@tag` hands to the next workflow; a webp written
+# beside a png is kept for the channel log and posted when the wisher uploaded a webp. Anything
+# else that turns up there belongs to somebody else's run: the wish fails saying which file, and
+# the untouched copy is kept for the retry. A graph that finishes without exporting anything is
+# noticed the moment its history answers, so a wish that will never land says so and frees the GPU
+# instead of holding it to the deadline.
 
 # The taxonomy, written once and as long as you like: one entry per way somebody might ask, each one
 # a choice the router is offered. Twelve asks with six of them meaning "that upscale" is the point.
@@ -142,8 +177,18 @@ workflows:
     suggest: true
     weekly: 14
     workflow: workflows/create.json
-    output: output/create-out
-    pair: output/create-src
+    # Said around this workflow's wishes, one line in the room each: `start` the moment the wish is
+    # accepted and queued, `end` with the rendered picture, `fail` when the render gives up, so a wish
+    # that exported nothing never leaves the wisher staring at their own announcement. Each string is
+    # the whole line that follows the mention of the person who wished — the mention, and the `@id`
+    # appended to `end` and `fail`, are the only built-in wording, which is why `end` conventionally
+    # opens with `'s`. The reason a render failed stays with the operator and in `/status`, never in
+    # the room, because it names nodes and directories. Written here per workflow because a generator
+    # and an upscaler announce themselves differently.
+    post:
+      start: "wished upon a star! 🌠"
+      end: "'s wish came true! 💫"
+      fail: "wish did not render — send it again"
     # Asked in this order, one question at a time. An unanswered question leaves the
     # graph's own value in charge, so these are the graph's defaults, not the app's.
     steps:
@@ -154,6 +199,17 @@ workflows:
           - { label: "16:9 (Wallpaper)", value: "16:9 (Widescreen)" }
           - { label: "9:16 (Portrait-Wide)", value: "9:16 (Portrait Widescreen)" }
           - { label: "1:1 (Standard)", value: "1:1 (Square)" }
+      - kind: choice
+        name: lora
+        question: "Which LoRA stack?"
+        # A switch node in the graph already holds the number: the exported value is one of these, so
+        # the graph stays the source of truth and this only names the options and the one to start on.
+        choices:
+          - { label: "v1", value: 1 }
+          - { label: "v2", value: 2 }
+          - { label: "v3", value: 3 }
+          - { label: "v4", value: 4 }
+        default: "v3"
       - kind: choice
         name: detail
         question: "Want more detail on the framing?"
@@ -171,7 +227,11 @@ workflows:
         default_label: "Default"
       - kind: text
         name: describe
-        question: "Anything the picture should say?"
+        # A question longer than Discord's 80-character button is fine here: the message carries all
+        # of it, and `button` is the press that opens the field. Both are capped at 80; the reminder
+        # that a blank answer means the graph's own values is the app's, and always said.
+        question: "Anything the picture should say? Leave it blank and the graph's own defaults stand."
+        button: "Add the hour"
         placeholder: "Leave blank for defaults"
     # The handful of values a wish may replace: `{from, node, field}` for one input on a node, or
     # `{from, path}` walking the exported document from the node id. ComfyUI expands a subgraph
@@ -180,6 +240,7 @@ workflows:
     fields:
       - { from: prompt, node: 4574, field: value }
       - { from: aspect, node: 2256, field: aspect_ratio }
+      - { from: lora, node: 4567, field: value }
       - { from: detail, node: 4580, field: value }
       - { from: crops, node: 4587, field: value }
       - { from: seed, node: 4606, field: seed }
@@ -196,8 +257,6 @@ workflows:
     suggest: false
     weekly: 7
     workflow: /home/you/.local/state/persephone/persephone-wish-shelf/workflows/upscale.json
-    output: output/create-out
-    pair: output/create-src
     steps:
       - kind: choice
         name: mode

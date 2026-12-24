@@ -11,9 +11,22 @@ import { supervisorSchema } from "./supervisor/config.ts";
 // "aspect" or "seed" here, no output folder is assumed, and no node id appears
 // in code. Only the shapes below are fixed.
 
-const label = z.string().trim().min(1).max(100); // Discord caps a button label at 100
+// discord.js's own builders reject a button label over 80 characters — the whole reason a question
+// is never allowed to become one unchecked.
+const buttonLabel = z.string().trim().min(1).max(80);
+// A modal's grey hint is a wider field than the button that opens it.
+const hint = z.string().trim().min(1).max(100);
 // A wait is explained in chat, not on a button, so it is not bound by that cap.
 const message = z.string().trim().min(1).max(500);
+// The words a wish says out loud when its YAML says nothing, kept in one place so the three of them
+// are never a pile of separate literals.
+const spoken = {
+  start: "wished upon a star! 🌠",
+  end: "'s wish came true! 💫",
+  fail: "wish did not render — send it again",
+};
+// A question is read in the message body, where the length is nobody's problem; only the short
+// affordance a step puts on a button is held to `buttonLabel`.
 const question = z.string().trim().min(1).max(300);
 const selector = z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/);
 const value = z.union([z.string().max(4096), z.number(), z.boolean()]);
@@ -36,15 +49,19 @@ const step = z.discriminatedUnion("kind", [
     kind: z.literal("choice"),
     name: selector,
     question,
-    default: label.optional(),
+    default: buttonLabel.optional(),
     when: when.optional(),
-    choices: z.array(z.strictObject({ label, value })).min(2).max(25),
+    choices: z.array(z.strictObject({ label: buttonLabel, value })).min(2).max(25),
   }),
   z.strictObject({
     kind: z.literal("text"),
     name: selector,
     question,
-    placeholder: label.optional(),
+    // The button that opens the modal. It is deliberately not the question: a question states what
+    // is wanted, the button only states where to type it, and the app names the other door — a
+    // second `/wish` — in the message body so the operator never has to squeeze it into 80 characters.
+    button: buttonLabel.default("Type an answer"),
+    placeholder: hint.optional(),
     when: when.optional(),
   }),
   z.strictObject({
@@ -52,7 +69,7 @@ const step = z.discriminatedUnion("kind", [
     name: selector,
     question,
     rolls: z.int().min(1).max(12),
-    default_label: label.default("Default"),
+    default_label: buttonLabel.default("Default"),
     when: when.optional(),
   }),
 ]);
@@ -79,15 +96,20 @@ const plain = z.strictObject({
   // then ends at the menu instead of asking for a resend. The instruction the enhancer runs on is
   // written once for the whole file, in `suggest_text` at the top level.
   suggest: z.boolean().default(true),
-  // The directory the graph exports its delivery copy into — resolved from `comfy_dir`, so a
-  // relative path stays inside ComfyUI's own tree. The untouched clone lands here too unless
-  // `pair` names somewhere else.
-  output: z.string().min(1),
-  // …and leaves the untouched image of the same name here; it is shelved beside the
-  // delivery copy, then removed from here once the wish has been posted. One directory is
-  // enough: omit `pair` and the clone is looked for beside the delivery file itself. Only
-  // name it when the graph writes the untouched image somewhere else.
-  pair: z.string().min(1).optional(),
+  // What this workflow says out loud. Each one is the whole line that follows the mention of the
+  // person who wished, so the mention stays the only built-in part of a post: the wish's own `@id`
+  // is appended by the app, because that id is how a later img2img wish names this one back.
+  post: z
+    .strictObject({
+      // Said the moment the wish is accepted and queued.
+      start: message.default(spoken.start),
+      // Said with the rendered image.
+      end: message.default(spoken.end),
+      // Said when the render gave up, so a wish that exported nothing never leaves the wisher
+      // staring at their own announcement. The reason lives on the row: /status repeats it.
+      fail: message.default(spoken.fail),
+    })
+    .default(() => ({ ...spoken })),
   steps: z.array(step).max(12).default([]),
   fields: z.array(binding).max(512),
 });
@@ -135,12 +157,21 @@ export const config = z
         "Comfy must be reached over loopback",
       ),
     input_dir: z.string().min(1).default("input/persephone"),
-    // Set when the graph's own last step clones the exported webp into an untouched image
-    // under the same name — a webp clone of a png, say. That shared name is what makes one
+    // The one directory every graph in this file exports its posted copy into, resolved from
+    // `comfy_dir`. It is a fact about the file rather than about a graph because the shelf is one
+    // shelf: a wish is looked for in exactly one place, whatever produced it. Persephone watches
+    // this directory and copies out of it; it never renames, moves or removes what the graph wrote.
+    output: z.string().min(1),
+    // Set when the graph's own last step clones the exported copy into an untouched image
+    // under the same name — a webp beside a png, say. That shared name is what makes one
     // published wish addressable as two files: the copy that was posted, and the original a
     // later img2img route is handed. With it off, the file the graph exported is the whole
-    // picture, so no workflow may name a `pair` directory: nothing would be there to match.
+    // picture, so there is nothing to look for in a second directory.
     webp_plugin: z.boolean().default(false),
+    // …and that second directory, when the graph clones somewhere other than beside the posted
+    // copy. Yaml-wide for the same reason `output` is: the graph decides what it writes, this
+    // file says where to find it.
+    pair: z.string().min(1).optional(),
     supervisor: supervisorSchema,
     // The taxonomy, written once: as many categories as you like, each one a way somebody might
     // ask, and each a choice the router is offered. Twelve asks and six of them meaning "that
@@ -166,15 +197,17 @@ export const config = z
       "Basalt is still starting back up. No worries, it'll try again in a minute — just bear with me.",
     ),
     max_image_mb: z.int().min(1).max(128).default(40),
+    // Who may clear another person's counted usage with `/limits`: a Discord id or a username. An
+    // admin resetting somebody moves the line the counters count from and deletes nothing, so the
+    // wisher's posted wishes, their `@id` tags and their shelf images all stay exactly where they are.
+    admins: z.array(z.string().trim().min(1).max(64)).default([]),
   })
   .superRefine((c, ctx) => {
     const bad = (field: string, message: string) => ctx.addIssue({ code: "custom", message, path: [field] });
     const routes = Object.values(c.workflows);
     if (!routes.length || routes.length > 32) bad("workflows", "Expected 1 to 32 workflows");
 
-    if (!c.webp_plugin)
-      for (const [name, route] of Object.entries(c.workflows))
-        if (route.pair) bad("workflows", "Workflow " + name + " names pair without webp_plugin");
+    if (!c.webp_plugin && c.pair) bad("pair", "pair names a second directory, so webp_plugin must be on");
     if (routes.some((route) => route.suggest) && !c.suggest_text)
       bad("suggest_text", "A workflow offers prompt help, so suggest_text must say what it does");
     const reserved = new Set(["prompt", "tag", "input"]);
@@ -218,6 +251,10 @@ type Field = z.output<typeof binding>;
 // The question the router is offered: the whole taxonomy, claimed or not, because the operator
 // wrote it to describe what people ask. Which workflow a winning id belongs to is resolved by
 // `workflowOf`, not here — an unclaimed category is a real answer that happens to mean nothing.
+// A configured admin, matched on whichever half of the identity Discord hands the interaction:
+// snowflake ids for a mention, names for somebody the operator knows by hand.
+export const isadmin = (c: Settings, id: string, username: string) => c.admins.includes(id) || c.admins.includes(username);
+
 export const routerOf = (c: Settings) => ({
   options: Object.fromEntries(c.categories.map(({ id, criteria }) => [id, { criteria }])),
 });

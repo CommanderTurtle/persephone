@@ -221,6 +221,12 @@ const publicBot = z
     computer: computer.optional(),
     mcp: mcp.optional(),
     limit: limit.optional(),
+    // A second service on this machine — the wish bot's GPU handoff — stops the model this profile
+    // answers from for the length of a render. While it has it, an addressed message is answered with
+    // this sentence instead of a turn that could only fail, and the message is kept so the room can be
+    // told a follow-up is needed; the same words from the same person are kept once, so a repeat does
+    // not read as a second request. Absent, and this connector never asks what else is using the box.
+    renderBusy: z.string().trim().min(1).max(1800).optional(),
   })
   .refine((p) => !Object.hasOwn(p.shelves, "discord"), "discord is reserved for channel memory");
 const board = z.strictObject({

@@ -35,6 +35,7 @@ import {
 import { Notice, Queue, tag, validatePrompt, type Draft, type Person, type Ticket } from "../shared/queue.ts";
 import {
   config,
+  isadmin,
   patched,
   routerOf,
   stepsFor,
@@ -58,6 +59,9 @@ const code = (t: Ticket) => t.id + "." + t.rev;
 // text2img. Nothing here knows what a graph does — an operator can wire any workflow they
 // like, so the only distinction the app can see is whether the graph wants an image in.
 const img2img = (route: Workflow) => route.fields.some((f) => f.from === "input");
+// The one thing a wisher types at, named once so the reminder that points at it can never drift away
+// from the command that actually carries it.
+const SLASH = "/wish";
 
 export function check(c: Settings, dir: string) {
   readAdapter(c.advisor, dir, c.token_env);
@@ -65,7 +69,7 @@ export function check(c: Settings, dir: string) {
   if (!statSync(comfy).isDirectory()) throw new Error("Invalid Comfy directory");
   for (const route of Object.values(c.workflows)) {
     const here = { ...c, comfy_dir: comfy };
-    outputOf(here, route);
+    outputOf(here);
     // Every step answered with a valid value, so doctor writes each declared
     // destination and not just the wording and the image: a widget renamed in the
     // graph fails here, before the panes have been handed over.
@@ -93,6 +97,16 @@ export function wishCommand(c: Settings) {
           .setMaxLength(19),
       );
   return cmd;
+}
+
+// `/limits` with nobody named reads the sender's own standing in the two windows that decide whether
+// their next wish is accepted. With a person named it draws that person's line at this instant, which
+// is all a reset has ever been here: the counters count from now, and every wish they sent — along
+// with the pictures and the `@id`s that came with them — stays exactly where it is on disk.
+export function limitsCommand() {
+  return command("limits", "See your usage, or clear somebody else's").addUserOption((o) =>
+    o.setName("user").setDescription("Whose usage to clear (admins only)"),
+  );
 }
 
 // pick:<step>:<choice index>:<id.rev> · seed:<step>:<value>:<id.rev>
@@ -165,14 +179,36 @@ export function wish(
   // message caps at 2000 characters and a rewritten prompt is routinely longer than the room left
   // beside the original, so when the pair will not fit the rewrite rides in a second hidden message
   // — the alternative is slicing it off the end of the first, which is how it went unseen.
+  // The checkpoint has three doors and a keyboard. Before, the only way past it was to retype the
+  // whole wish under a slash command, which is the half of this flow people give up on: the rewrite
+  // sat on screen with no button that could adopt it.
+  const settling = (t: Ticket) => {
+    const row = new ActionRowBuilder<ButtonBuilder>();
+    row.addComponents(
+      new ButtonBuilder().setCustomId("keep:" + code(t)).setLabel("Keep mine").setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId("write:" + code(t)).setLabel("Rewrite it").setStyle(ButtonStyle.Secondary),
+    );
+    if (t.body.suggestion)
+      row.addComponents(
+        new ButtonBuilder().setCustomId("use:" + code(t)).setLabel("Use suggestion").setStyle(ButtonStyle.Primary),
+      );
+    return [row, ...givingUp(t)];
+  };
+
   function restatement(t: Ticket): Reply {
     const said = t.body.prompt.length > 1700 ? t.body.prompt.slice(0, 1700) + "…" : t.body.prompt;
     const head =
-      "Wish `@" + t.id + "`\nSend it again with what you've settled on.\n\n**Prompt**\n```\n" + said + "\n```";
+      "Wish `@" +
+      t.id +
+      "`\nChoose the wording to render — or send " +
+      SLASH +
+      " again with it.\n\n**Prompt**\n```\n" +
+      said +
+      "\n```";
     const suggestion = t.body.suggestion;
-    if (!suggestion) return { content: head, components: givingUp(t) };
+    if (!suggestion) return { content: head, components: settling(t) };
     const block = "**Suggested**\n```\n" + suggestion + "\n```";
-    if (head.length + block.length + 2 <= 1900) return { content: head + "\n\n" + block, components: givingUp(t) };
+    if (head.length + block.length + 2 <= 1900) return { content: head + "\n\n" + block, components: settling(t) };
     // Both blocks cannot share one message, so the rewrite keeps its own — attached outright when
     // even that message is too small to hold it.
     const second =
@@ -182,7 +218,7 @@ export function wish(
             content: "**Suggested** · attached, too long for a message.",
             files: [{ attachment: Buffer.from(suggestion), name: "suggestion.txt" }],
           };
-    return { content: head, components: givingUp(t), more: [second] };
+    return { content: head, components: settling(t), more: [second] };
   }
 
   // The next open question, or the confirmation once every one of them is
@@ -204,7 +240,11 @@ export function wish(
       step = { ...step };
     }
     const view = shown(now, "Answer the question below.");
-    view.content = (view.content + "\n\n**" + step.question + "**").slice(0, 1900);
+    const asked = [view.content, "", "**" + step.question + "**"];
+    // A typed answer is the one answer a wisher can hunt for: every other question is a button, so
+    // the reminder names both doors, and the operator's `placeholder:` still says what blank means.
+    if (step.kind === "text") asked.push("Type it in the field, or send " + SLASH + " again with it.");
+    view.content = asked.join("\n").slice(0, 1900);
     const rows: ActionRowBuilder<ButtonBuilder>[] = [];
     const add = (index: number, id: string, label: string) => {
       const row = Math.floor(index / 5);
@@ -222,10 +262,11 @@ export function wish(
     }
     if (step.kind === "text") {
       // Discord puts a text field in a modal and nowhere on a message, and a modal can only be the
-      // interaction's own response — so the control that names the operator's question opens it
-      // (`modal`, before anything is deferred), and sending the field empty answers with the
-      // workflow's own value. A second `/wish <words>` types the same answer from the keyboard.
-      add(0, `ask:${step.name}:${code(now)}`, step.question);
+      // interaction's own response — so the control that opens it (`modal`, before anything is
+      // deferred) carries the step's own short button label, never the question: a button is 80
+      // characters wide and an operator's question is not. Sending the field empty answers with the
+      // workflow's own value, and a second `/wish <words>` types the same answer from the keyboard.
+      add(0, `ask:${step.name}:${code(now)}`, step.button);
     }
     return { ...view, components: [...rows, ...givingUp(now)] };
   }
@@ -252,7 +293,7 @@ export function wish(
   function record(t: Ticket, step: Step, value: string) {
     const route = t.body.route ? c.workflows[t.body.route] : undefined;
     if (!route) throw new Notice("This draft has no workflow yet.");
-    if (t.body.stage !== "wizard") throw new Notice("Nothing is open to answer yet. Send the wording again.");
+    if (t.body.stage !== "wizard") throw new Notice("Nothing is open to answer yet. Settle the wording above first.");
     const options = { ...t.body.options };
     const answer = chosen(t, step, value);
     if (answer) options[step.name] = answer;
@@ -269,6 +310,14 @@ export function wish(
       done.delete(other.name);
     }
     return q.edit(t, { ...t.body, options, done: [...done], stage: "wizard" });
+  }
+
+  // Whatever wording wins the checkpoint becomes the wish: the questions open from it, and only
+  // wording the gate had not already seen needs a fresh look, which `confirm` asks for.
+  function adopted(t: Ticket, prompt: string) {
+    if (t.body.stage !== "restatement") throw new Notice("Nothing is waiting to be restated.");
+    const { suggestion, ...body } = t.body;
+    return q.edit(t, { ...body, prompt, stage: "wizard" });
   }
 
   const stepOf = (t: Ticket, name: string) => {
@@ -374,10 +423,10 @@ export function wish(
     // Wording appended since the last look needs the gate's judgement, and nothing else: no
     // suggestion was asked for, and no enhancer turn should be spent on one.
     if (t.body.gated !== t.body.prompt) await advisor.gate(question(i, wording(t.body)), signal);
-    outputOf(c, route);
+    outputOf(c);
     const submitted = q.submit(t, t.body.route!, route.weekly);
     try {
-      await publish(client, t, c.channels, { content: "<@" + t.user + "> wished upon a star! 🌠" });
+      await publish(client, t, c.channels, { content: "<@" + t.user + "> " + route.post.start });
     } catch {
       q.move(submitted, "failed", "the announcement could not be posted, so no render started");
       throw new Notice("Could not announce your wish. No render started.");
@@ -391,6 +440,7 @@ export function wish(
   }
 
   async function handle(i: Hit): Promise<Reply> {
+    if (i.isChatInputCommand() && i.commandName === "limits") return limits(i);
     if (i.isChatInputCommand() && i.commandName === "wish") {
       const { t, restated, answered: filled } = await opened(i);
       // A question answered from the keyboard: the wording is one the gate already read, so the menu
@@ -408,6 +458,14 @@ export function wish(
     if (t.status !== "draft" || t.body.policy !== policy)
       throw new Notice("This draft is no longer current. Use /status or /cancel.");
     if (action === "append") return ask(edit(i, t, q));
+    // The three doors at the wording checkpoint. `wrote` is the field's submit; an empty field keeps
+    // the wisher's own wording, which is what the field said an empty one would do.
+    if (action === "keep") return ask(adopted(t, t.body.prompt));
+    if (action === "use") {
+      if (!t.body.suggestion) throw new Notice("There is no suggestion to use.");
+      return ask(adopted(t, t.body.suggestion));
+    }
+    if (action === "wrote") return ask(adopted(t, (text ?? "").trim() || t.body.prompt));
     if (i.isChatInputCommand()) throw new Notice("Unknown action.");
     const { step, value } = control(i.customId);
     if (action === "confirm") return confirm(i, t);
@@ -425,10 +483,10 @@ export function wish(
   // it as soon as the question is the open one, and the button reopening it after a dismissal. The
   // grey note is the operator's `placeholder:`, and submitting the field empty answers with the
   // workflow's own value. 4000 is Discord's ceiling for a text input, not a limit of ours.
-  const modalOf = (field: Extract<Step, { kind: "text" }>, id: string) =>
+  const modalOf = (id: string, title: string, placeholder: string, value = "") =>
     new ModalBuilder()
       .setCustomId(id)
-      .setTitle(field.question.slice(0, 45))
+      .setTitle(title.slice(0, 45))
       .addComponents(
         new ActionRowBuilder<ModalActionRowComponentBuilder>().addComponents(
           new TextInputBuilder()
@@ -436,7 +494,8 @@ export function wish(
             .setStyle(TextInputStyle.Paragraph)
             .setRequired(false)
             .setMaxLength(4000)
-            .setPlaceholder((field.placeholder ?? "Optional").slice(0, 100)),
+            .setValue(value.slice(0, 4000))
+            .setPlaceholder(placeholder.slice(0, 100)),
         ),
       );
 
@@ -444,12 +503,32 @@ export function wish(
   // it, so it is shown here and the interaction is never deferred.
   async function modal(i: Hit) {
     if (!i.isButton()) return false;
-    const { action, step } = control(i.customId);
-    if (action !== "ask") return false;
-    const t = q.owned(person(i), i.customId.split(":").pop()!);
-    const field = stepOf(t, step);
-    if (field.kind !== "text") throw new Notice("That question is no longer configured.");
-    await i.showModal(modalOf(field, `fill:${step}:${code(t)}`));
+    let opened: { action: string; step: string; t: Ticket; field: Step | undefined };
+    try {
+      const { action, step } = control(i.customId);
+      if (action !== "ask" && action !== "write") return false;
+      const t = q.owned(person(i), i.customId.split(":").pop()!);
+      // Look the question up inside the same guard: a step dropped from the YAML after the dialog was
+      // drawn is exactly as expired as a stale id, and the deferred path is the one holding a sentence
+      // for it. Reading it outside would throw before anything at all could be replied to.
+      opened = action === "ask" ? { action, step, t, field: stepOf(t, step) } : { action, step, t, field: undefined };
+    } catch {
+      // A press this app cannot place is better answered by the deferred path, which has a message
+      // for an expired control; dying here would leave the button with nothing to show at all.
+      return false;
+    }
+    const { action, step, t, field } = opened;
+    if (action === "write") {
+      if (t.body.stage !== "restatement") return false;
+      // The field opens holding the wording on offer, so rewriting it is editing a sentence rather
+      // than retyping one — the whole complaint about the checkpoint in one button.
+      await i.showModal(
+        modalOf("wrote:" + code(t), "Your wording", "Leave blank to keep your own", t.body.suggestion ?? t.body.prompt),
+      );
+      return true;
+    }
+    if (field?.kind !== "text") return false;
+    await i.showModal(modalOf(`fill:${step}:${code(t)}`, field.question, field.placeholder ?? "Optional"));
     return true;
   }
 
@@ -460,7 +539,7 @@ export function wish(
     try {
       const route = c.workflows[t.route];
       if (!route || t.body.policy !== policy) throw new Error("Changed workflow");
-      outputOf(c, route);
+      outputOf(c);
       await superviseJob(
         c.supervisor,
         AbortSignal.any([signal, cancel.signal]),
@@ -471,7 +550,7 @@ export function wish(
             deadline.throwIfAborted();
             job = q.move(job, "sending");
             await publish(client, t, c.channels, {
-              content: "<@" + t.user + ">'s wish came true! 💫\n`@" + t.id + "`",
+              content: "<@" + t.user + "> " + route.post.end + "\n`@" + t.id + "`",
               files: [{ attachment: data, name }],
             });
             job = q.move(job, "sent");
@@ -499,6 +578,16 @@ export function wish(
       if (signal.aborted && status.status === "queued") return;
       const reason = (e as Error)?.message ?? String(e);
       q.move(status, "failed", reason);
+      // The wisher pressed something and their own announcement was the reply, so a render that gave
+      // up in silence looks exactly like a render still running — which is how "it succeeded but
+      // nothing was posted" reads from the channel. The reason stays out of the room (it is for the
+      // operator and /status); this line is theirs, and configured like every other.
+      try {
+        const said = c.workflows[t.route]?.post.fail;
+        if (said) await publish(client, t, c.channels, { content: "<@" + t.user + "> " + said + " · `@" + t.id + "`" });
+      } catch {
+        console.error("Could not tell the person their wish failed.");
+      }
       // The reason is the whole message here: a wish that failed because ComfyUI never answered,
       // one that rendered nothing and one that timed out mid-post all look identical without it.
       console.error(
@@ -521,8 +610,27 @@ export function wish(
       else await sleep(1000, undefined, { signal }).catch(() => {});
     }
   }
+  // `/limits`: the two windows a person has used, and for an admin the power to start them again.
+  async function limits(i: ChatInputCommandInteraction) {
+    const p = person(i);
+    const target = i.options.getUser("user");
+    const who: Person = target ? { user: target.id, guild: p.guild, channel: p.channel } : p;
+    const standing = Object.entries(c.workflows).map(
+      (entry) => [entry[1].weekly, q.weekly(who, entry[0]), entry[0] + " wishes this week"] as const,
+    );
+    if (c.rate) standing.unshift([c.rate.max_per_window, q.recent(who, c.rate.minutes), "wishes in the last " + c.rate.minutes + " minutes"] as const);
+    const said = standing.map((limit) => limit[1] + " of " + limit[0] + " " + limit[2]).join(", ");
+    if (!target) return { content: "Your usage: " + said + "." };
+    if (!isadmin(c, i.user.id, i.user.username))
+      throw new Notice("Only the configured admins can clear somebody else's usage.");
+    q.reset(who);
+    // Said out loud because it is the whole point of the command: this much stopped counting, and no
+    // wish, picture or `@id` anywhere was touched to do it.
+    return { content: "<@" + target.id + "> starts from zero. That was " + said + " — nothing was deleted." };
+  }
+
   return {
-    commands: [wishCommand(c), ...draftCommands()],
+    commands: [wishCommand(c), limitsCommand(), ...draftCommands()],
     handle,
     modal,
     worker,
