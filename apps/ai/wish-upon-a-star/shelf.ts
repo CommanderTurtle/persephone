@@ -166,6 +166,18 @@ const listed = (dir: string) => {
 // the untouched image the graph cloned beside it.
 const sameName = (a: string, b: string) => basename(a, extname(a)) === basename(b, extname(b));
 
+// How long the watch keeps looking after ComfyUI has already answered that the prompt finished. The
+// delivery copy is written inside the prompt, but for an upscale it is the graph's own shell step
+// that writes it — a ~100 MB move followed by a ~5 MB cwebp output on an external drive, against a
+// ~300 KB generation — so the window is sized for that write. A file landing after it stays on disk
+// unclaimed and the wish fails by name, with this number in the reason; raising the window is this
+// one line.
+const settle_ms = 15_000;
+
+// `pair` is the directory the graph's untouched copy is staged in when that is somewhere other than
+// the watched one. The step that exports a wish writes the clone first and the posted copy last, so
+// a clone that has appeared is proof the export step ran partway: the posted file is still owed, and
+// the wish waits for it to the service deadline rather than being failed by the settle window.
 async function appeared(
   dir: string,
   before: Map<string, string>,
@@ -173,8 +185,17 @@ async function appeared(
   signal: AbortSignal,
   posted?: string,
   cloneHere = false,
+  pair?: { dir: string; before: Map<string, string> },
 ) {
   let previous: string | undefined;
+  // This is only ever reached once ComfyUI has answered that the prompt is finished, so a catch
+  // directory still empty past the settle window is not a slow graph: it is a graph whose own export
+  // step died quietly while ComfyUI called the run a success. Holding the GPU to `deadline_seconds`
+  // to learn the difference is what leaves a room with a wish that looks slow instead of failed. A
+  // file that has appeared still waits out its flush, whatever this window says.
+  const settled = Date.now() + settle_ms;
+  let landed = false;
+  let cloning = false;
   while (!signal.aborted) {
     // With a webp clone written beside the delivery file, one wish puts two names in this
     // directory and only the posted extension is the delivery copy; the untouched sibling is
@@ -196,11 +217,17 @@ async function appeared(
       if (s?.isFile()) {
         if (s.nlink !== 1) throw new Error("Unexpected file in " + dir);
         if (s.size > limit) throw new Error("Rendered file exceeds max_image_mb");
+        landed = true;
         const now = stamp(path);
         if (s.size && previous === now) return path;
         previous = now;
       }
     }
+    // A clone beside the delivery copy, or a new name in the pair directory, says the export step
+    // started; only a wish where nothing at all has appeared is answered by the settle window.
+    if (foreign.length) cloning = true;
+    if (pair && [...listed(pair.dir)].some(([n, s]) => pair.before.get(n) !== s)) cloning = true;
+    if (!landed && !cloning && Date.now() > settled) break;
     await sleep(400, undefined, { signal }).catch(() => {});
   }
   // The wait ended with nothing new in the directory. An AbortError blames the wish for the
@@ -209,7 +236,15 @@ async function appeared(
   throw new Error(
     "Nothing new was exported into " +
       dir +
-      " — the graph's own step wrote no delivery copy; its log names the step that failed",
+      (cloning && pair
+        ? " within " +
+            settle_ms / 1000 +
+            "s of ComfyUI finishing the prompt, and its untouched copy did reach " +
+            pair.dir +
+            " — the export step got that far and stopped there; its log names what failed"
+        : " within " +
+            settle_ms / 1000 +
+            "s of ComfyUI finishing the prompt — the graph's own step wrote no delivery copy; its log names the step that failed"),
   );
 }
 
@@ -287,6 +322,7 @@ export async function render(
       signal,
       shared ? "webp" : undefined,
       shared,
+      paired && !shared ? { dir: paired, before: beforePair } : undefined,
     );
     signal.throwIfAborted();
     // A retry of an accepted wish re-runs under its own id, so copies kept but never
