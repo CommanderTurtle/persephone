@@ -133,3 +133,47 @@ test("same public persona with no tools, two gates, optional routing and a priva
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("non-JEV discord-public profile runs without a gate, returns empty category for routing, and still enhances", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "request-nogate-"));
+  writeFileSync(
+    join(dir, "nogate.yaml"),
+    `profiles:
+  - id: open
+    kind: discord-public
+    discord: { tokenEnv: CONNECTOR_DISCORD_TOKEN, guilds: ["1000000000000000001"] }
+    rooms: ["1000000000000000002"]
+    persona: >-
+      You are the public helper.
+`,
+    { mode: 0o600 },
+  );
+  const source = readAdapter({ config: "nogate.yaml", profile: "open" }, dir, "NEW_BOT_TOKEN");
+  let calls = 0;
+  const agent = new Advisor(source, dir, async (_bin, plan, text) => {
+    calls++;
+    expect(plan.args).toContain("--no-tools");
+    return "Enhanced " + text;
+  });
+  try {
+    const msg = {
+      id: "1",
+      sender: "1000000000000000011",
+      guild: "1000000000000000001",
+      room: "1000000000000000002",
+      addressed: true,
+      direct: false,
+      text: "sunset",
+    };
+    const signal = new AbortController().signal;
+    await expect(agent.gate({ ...msg, room: "other" }, signal)).rejects.toThrow();
+    await expect(agent.gate(msg, signal)).resolves.toBeUndefined();
+    const routes = { options: { create: { criteria: "make" }, upscale: { criteria: "bigger" } } };
+    expect(await agent.review(msg, undefined, signal, routes)).toEqual({});
+    expect(await agent.review(msg, "Polish this prompt.", signal)).toEqual({ suggestion: "Enhanced sunset" });
+    expect(calls).toBe(1);
+  } finally {
+    agent.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

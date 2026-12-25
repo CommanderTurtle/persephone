@@ -122,6 +122,7 @@ export function launch(p: Agent, m: Message, dir: string, tone: string, session?
   );
   const env = environment(p.modelEnv);
   for (const [name, value] of Object.entries(mcp?.env ?? {})) env[name] = value;
+  if (mcp?.passChannelId && (m.thread || m.room)) env.DISCORD_CURRENT_CHANNEL_ID = m.thread ?? m.room;
   return { args, cwd: p.kind === "personal" ? p.cwd : join(dir, "empty"), env,
     ...(session?.effort ? { effort: session.effort } : {}),
     ...(workspace ? { workspace } : {}) };
