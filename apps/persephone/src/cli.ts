@@ -14,6 +14,7 @@ import { parseProfiles, readSettings } from "./settings.ts";
 import { secret, type Profile } from "./config.ts";
 import { Gateway, split } from "./gateway.ts";
 import { checkOmp } from "./launch.ts";
+import { resolvedCommandNames } from "./platforms/public-commands.ts";
 import { planRobo, runRobo, setupRobo } from "./robo.ts";
 import { check, checkWorkers, review, transport } from "./setup.ts";
 import { State } from "./state.ts";
@@ -118,6 +119,7 @@ export function explain(p: Profile, root: string) {
           animatedDrawings: p.drawings && !!Bun.which("avifenc"),
           computer: p.computer ? { ...p.computer, sharedScreenshots: true } : false,
           controllers: p.mcp ? { servers: p.mcp.only, builtinTools: p.mcp.tools } : false,
+          slashCommands: p.slashCommands ? resolvedCommandNames(p.slashCommands) : [],
           rateWindow: p.limit ?? false,
         }),
 

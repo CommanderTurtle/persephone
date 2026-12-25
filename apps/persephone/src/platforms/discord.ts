@@ -9,6 +9,7 @@ import {
   type Message as DiscordMessage,
 } from "discord.js";
 import { invokeCommand, syncCommands } from "./discord-commands.ts";
+import type { PublicCommandsRuntime } from "./public-commands.ts";
 import { markInvalidated, markOnline, markReconnecting } from "../telemetry.ts";
 import type { PersonalDiscord } from "./discord-settings.ts";
 import type { Message, Secret, Transport } from "../platform.ts";
@@ -143,6 +144,7 @@ export function discord(
   secret: Secret,
   direct: boolean,
   fetcher: Requester = fetch,
+  publicCommands?: PublicCommandsRuntime,
 ): Transport {
   const token = secret(options.tokenEnv);
   const mentions = options.allowMentions;
@@ -351,6 +353,27 @@ export function discord(
           void invokeCommand(input, options, direct, receive, (sender) => lookup(sender), signal).catch(() =>
             console.error("Discord command failed"),
           );
+        });
+      }
+      if (publicCommands) {
+        client.once(Events.ClientReady, (ready) => {
+          void publicCommands.sync(ready, signal).catch((err) => {
+            if (!signal.aborted)
+              console.error(
+                "Public slash command sync failed:",
+                err instanceof Error ? err.message : String(err),
+              );
+          });
+        });
+        client.on(Events.InteractionCreate, (input) => {
+          if (signal.aborted) return;
+          void publicCommands.handle(input, receive, signal).catch((err) => {
+            if (!signal.aborted)
+              console.error(
+                "Public slash command failed:",
+                err instanceof Error ? err.message : String(err),
+              );
+          });
         });
       }
       const botTraffic = new Map<string, number[]>();

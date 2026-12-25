@@ -196,6 +196,46 @@ const mcp = z.strictObject({
     .refine((env) => Object.keys(env).length <= 16, "mcp.env holds at most 16 entries")
     .optional(),
 });
+const slashName = z.string().regex(/^[a-z0-9_-]{1,32}$/);
+const commandToggle = z.union([z.boolean(), slashName]);
+const serviceUrl = z.url().refine((raw) => {
+  const u = new URL(raw);
+  return (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password;
+}, "Use an http or https URL without credentials");
+const publicSlashCommands = z
+  .strictObject({
+    displayName: z.string().trim().min(1).max(64).optional(),
+    modelsPath: path.optional(),
+    searxngUrl: serviceUrl.optional(),
+    services: z.record(z.string().trim().min(1).max(48), serviceUrl).optional(),
+    commands: z.strictObject({
+      help: commandToggle.optional(),
+      model: commandToggle.optional(),
+      status: commandToggle.optional(),
+      ask: commandToggle.optional(),
+      search: commandToggle.optional(),
+      weather: commandToggle.optional(),
+    }),
+  })
+  .superRefine((cfg, ctx) => {
+    const seen = new Map<string, string>();
+    for (const [key, value] of Object.entries(cfg.commands)) {
+      if (!value) continue;
+      const name = typeof value === "string" ? value : key;
+      const prev = seen.get(name);
+      if (prev) {
+        ctx.addIssue({
+          code: "custom",
+          message: `Duplicate slash command name /${name} (${prev} and ${key})`,
+          path: ["commands", key],
+        });
+      } else {
+        seen.set(name, key);
+      }
+    }
+  });
+export type PublicSlashCommands = z.output<typeof publicSlashCommands>;
+export type PublicCommandKey = keyof PublicSlashCommands["commands"];
 const limit = z.strictObject({
   minutes: z.int().min(1).max(1440),
   maxPerWindow: z.int().min(1).max(1000),
@@ -223,6 +263,7 @@ const publicBot = z
     drawings: z.boolean().default(false),
     computer: computer.optional(),
     mcp: mcp.optional(),
+    slashCommands: publicSlashCommands.optional(),
     limit: limit.optional(),
     // A second service on this machine — the wish bot's GPU handoff — stops the model this profile
     // answers from for the length of a render. While it has it, an addressed message is answered with

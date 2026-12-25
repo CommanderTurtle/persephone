@@ -95,8 +95,7 @@ describe("opt-in mcp.passChannelId", () => {
 
     expect(launch(offProfile, msg, "/tmp/state", "").env.DISCORD_CURRENT_CHANNEL_ID).toBeUndefined();
     expect(launch(onProfile, msg, "/tmp/state", "").env.DISCORD_CURRENT_CHANNEL_ID).toBe("30");
-    expect(
-      launch(onProfile, { ...msg, thread: undefined }, "/tmp/state", "").env.DISCORD_CURRENT_CHANNEL_ID,
-    ).toBe("20");
+    const { thread: _ignored, ...roomOnly } = msg;
+    expect(launch(onProfile, roomOnly, "/tmp/state", "").env.DISCORD_CURRENT_CHANNEL_ID).toBe("20");
   });
 });
