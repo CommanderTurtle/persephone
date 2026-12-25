@@ -206,8 +206,14 @@ const publicSlashCommands = z
   .strictObject({
     displayName: z.string().trim().min(1).max(64).optional(),
     modelsPath: path.optional(),
-    searxngUrl: serviceUrl.optional(),
-    services: z.record(z.string().trim().min(1).max(48), serviceUrl).optional(),
+    services: z
+      .strictObject({
+        searxngUrl: serviceUrl.optional(),
+        shellRunnerUrl: serviceUrl.optional(),
+        comfyBridgeUrl: serviceUrl.optional(),
+        drawRendererUrl: serviceUrl.optional(),
+      })
+      .optional(),
     commands: z.strictObject({
       help: commandToggle.optional(),
       model: commandToggle.optional(),
@@ -215,6 +221,11 @@ const publicSlashCommands = z
       ask: commandToggle.optional(),
       search: commandToggle.optional(),
       weather: commandToggle.optional(),
+      draw: commandToggle.optional(),
+      loras: commandToggle.optional(),
+      workflow: commandToggle.optional(),
+      imagine: commandToggle.optional(),
+      upscale: commandToggle.optional(),
     }),
   })
   .superRefine((cfg, ctx) => {

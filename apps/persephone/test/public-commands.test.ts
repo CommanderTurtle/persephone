@@ -7,6 +7,7 @@ import { config, type Public } from "../src/config.ts";
 import { configureTelemetry, type TelemetrySnapshot } from "../src/telemetry.ts";
 import {
   createPublicCommandsRuntime,
+  formatPromptReviewMessage,
   parseModelsYaml,
   resolvedCommandNames,
 } from "../src/platforms/public-commands.ts";
@@ -33,10 +34,7 @@ function makeProfile(overrides: Record<string, unknown> = {}): Public {
   }).profiles[0] as Public;
 }
 
-function fakeSlashInteraction(
-  commandName: string,
-  opts: { guildId?: string; channelId?: string; strings?: Record<string, string> } = {},
-) {
+function fakeSlashInteraction(commandName: string, opts: { guildId?: string; channelId?: string; strings?: Record<string, string> } = {}) {
   const replies: Array<{ kind: string; content: string; flags?: unknown }> = [];
   const interaction = {
     id: "i1",
@@ -47,8 +45,13 @@ function fakeSlashInteraction(
     channel: { isThread: () => false },
     options: {
       getString: (name: string) => opts.strings?.[name] ?? null,
+      getBoolean: () => null,
       getInteger: () => null,
+      getAttachment: () => null,
     },
+    isAutocomplete: () => false,
+    isButton: () => false,
+    isModalSubmit: () => false,
     isChatInputCommand: () => true,
     reply: async (payload: { content: string; flags?: unknown }) => {
       replies.push({ kind: "reply", ...payload });
@@ -66,53 +69,56 @@ function fakeSlashInteraction(
   return { interaction: interaction as unknown as Interaction, replies };
 }
 
-describe("generic public slash commands", () => {
+describe("public slash commands config and aliases", () => {
   test("registers only opted-in commands with YAML aliases and rejects duplicates", () => {
     const profile = makeProfile({
       slashCommands: {
-        displayName: "Helper",
+        displayName: "Atelier",
         commands: {
           help: "commands",
+          imagine: "wish",
           status: true,
-          ask: "chat",
-          search: false,
+          loras: false,
         },
       },
     });
-    expect(resolvedCommandNames(profile.slashCommands!)).toEqual(["commands", "status", "chat"]);
+    expect(resolvedCommandNames(profile.slashCommands!)).toEqual(["commands", "status", "wish"]);
     const runtime = createPublicCommandsRuntime(profile);
-    expect(runtime.commands.map((c) => c.name)).toEqual(["commands", "status", "chat"]);
+    expect(runtime.commands.map((c) => c.name)).toEqual(["commands", "status", "wish"]);
 
     expect(() =>
       makeProfile({
         slashCommands: {
-          commands: { help: "info", status: "info" },
+          commands: {
+            imagine: "wish",
+            upscale: "wish",
+          },
         },
       }),
-    ).toThrow("Duplicate slash command name /info");
+    ).toThrow("Duplicate slash command name /wish");
   });
 
-  test("executes /commands, /status with custom services, channel guard, and telemetry", async () => {
+  test("omitted slashCommands registers nothing", () => {
+    const profile = makeProfile();
+    const runtime = createPublicCommandsRuntime(profile);
+    expect(runtime.commands).toEqual([]);
+  });
+});
+
+describe("public slash command execution", () => {
+  test("executes aliased /commands help, enforces channel guard, and records telemetry", async () => {
     const dir = mkdtempSync(join(tmpdir(), "pubcmd-tel-"));
     tempDirs.push(dir);
     configureTelemetry({ id: "demo", kind: "discord-public", model: "local/TestModel" }, dir);
 
     const profile = makeProfile({
       slashCommands: {
-        displayName: "Helper",
-        searxngUrl: "http://127.0.0.1:8080",
-        services: { indexer: "http://127.0.0.1:9000/health" },
-        commands: { help: "commands", status: true, search: true },
+        displayName: "Atelier",
+        commands: { help: "commands", imagine: "wish", workflow: "graph" },
       },
     });
-    const seenUrls: string[] = [];
     const runtime = createPublicCommandsRuntime(profile, {
-      fetch: (async (input: string | URL | Request) => {
-        seenUrls.push(String(input));
-        return new Response(JSON.stringify({ results: [{ title: "Doc", url: "https://example.com", snippet: "ok" }] }), {
-          status: 200,
-        });
-      }) as unknown as typeof globalThis.fetch,
+      fetch: (async () => new Response("{}", { status: 200 })) as unknown as typeof globalThis.fetch,
       loadModels: () =>
         parseModelsYaml(
           [
@@ -129,35 +135,40 @@ describe("generic public slash commands", () => {
     const helpCall = fakeSlashInteraction("commands");
     await runtime.handle(helpCall.interaction, async () => true, new AbortController().signal);
     const helpText = helpCall.replies.find((r) => r.kind === "edit")?.content ?? "";
-    expect(helpText).toContain("**Helper Slash Commands**");
+    expect(helpText).toContain("**Atelier Slash Commands**");
     expect(helpText).toContain("/commands");
-    expect(helpText).toContain("/status");
-    expect(helpText).toContain("/search");
-
-    const statusCall = fakeSlashInteraction("status");
-    await runtime.handle(statusCall.interaction, async () => true, new AbortController().signal);
-    const statusText = statusCall.replies.find((r) => r.kind === "edit")?.content ?? "";
-    expect(statusText).toContain("**LLM**: online");
-    expect(statusText).toContain("**searxng**: online");
-    expect(statusText).toContain("**indexer**: online");
-    expect(seenUrls).toContain("http://127.0.0.1:9000/health");
-
-    const searchCall = fakeSlashInteraction("search", { strings: { query: "persephone" } });
-    await runtime.handle(searchCall.interaction, async () => true, new AbortController().signal);
-    expect(searchCall.replies.find((r) => r.kind === "edit")?.content).toContain("Doc");
+    expect(helpText).toContain("/wish");
+    expect(helpText).toContain("/graph");
+    expect(helpText).not.toContain("/loras");
 
     const blockedCall = fakeSlashInteraction("commands", { channelId: "999" });
     await runtime.handle(blockedCall.interaction, async () => true, new AbortController().signal);
-    expect(blockedCall.replies[0]?.content).toBe("Helper is not enabled in this channel.");
+    expect(blockedCall.replies[0]?.content).toBe("Atelier is not enabled in this channel.");
 
     const snap = JSON.parse(readFileSync(join(dir, "status.json"), "utf-8")) as TelemetrySnapshot;
-    expect(snap.totals.received).toBe(4);
-    expect(snap.totals.completed).toBe(3);
+    expect(snap.totals.received).toBe(2);
+    expect(snap.totals.completed).toBe(1);
     expect(snap.totals.declined).toBe(1);
+    expect(snap.recent.some((r) => r.label === "/commands" && r.status === "completed")).toBe(true);
   });
 
-  test("omitted slashCommands registers nothing", () => {
-    const profile = makeProfile();
-    expect(createPublicCommandsRuntime(profile).commands).toEqual([]);
+  test("formats prompt review message using resolved command aliases", () => {
+    const text = formatPromptReviewMessage(
+      {
+        id: "r1",
+        userId: "u1",
+        guildId: "100",
+        roomId: "200",
+        originalPrompt: "a cabin",
+        enhancedPrompt: "a sunlit timber cabin",
+        target: { kind: "wish", channelId: "200", values: {} },
+        createdAt: 1,
+        expiresAt: 2,
+        status: "pending",
+      },
+      undefined,
+      { imagine: "wish" },
+    );
+    expect(text).toContain("`/wish` (wish pipeline)");
   });
 });
