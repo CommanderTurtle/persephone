@@ -184,6 +184,7 @@ const baseEnv =
 const mcp = z.strictObject({
   only: z.array(mcpServer).min(1).max(8).refine(unique),
   tools: z.array(builtinTool).max(24).refine(unique).default([]),
+  passChannelId: z.boolean().default(false),
   env: z
     .record(
       z
@@ -209,6 +210,8 @@ const publicBot = z
       historyBackfillLimit: z.int().min(0).max(100).default(50),
       // The connector only types when asked, and a public turn can run a minute, so this defaults on.
       typingIndicator: z.boolean().default(true),
+      allowedBotIds: z.array(z.string().regex(/^[1-9]\d{0,19}$/)).max(100).optional(),
+      includeAttachments: z.boolean().default(false),
     }),
     rooms: ids,
     allow: ids.optional(),
@@ -245,6 +248,7 @@ export const config = z
   .strictObject({
     omp: z.string().min(1).default("omp"),
     root: path.optional(),
+    telemetryDir: path.optional(),
     profiles: z.array(z.discriminatedUnion("kind", [personal, publicBot, board, robo])).min(1),
   })
   .superRefine(({ profiles }, ctx) => {

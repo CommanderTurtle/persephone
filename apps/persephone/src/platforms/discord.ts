@@ -9,6 +9,7 @@ import {
   type Message as DiscordMessage,
 } from "discord.js";
 import { invokeCommand, syncCommands } from "./discord-commands.ts";
+import { markInvalidated, markOnline, markReconnecting } from "../telemetry.ts";
 import type { PersonalDiscord } from "./discord-settings.ts";
 import type { Message, Secret, Transport } from "../platform.ts";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -42,9 +43,14 @@ export function inbound(msg: DiscordMessage, bot: string, options?: PersonalDisc
     (options?.requireMention !== undefined && !!msg.mentions.users?.has(bot));
   const automated = !!(msg.author.bot || msg.webhookId);
   if (automated) {
-    if (!options?.allowBots || options.allowBots === "none") return;
-    if (options.allowBots === "mentions" && !mentioned) return;
-    if ((options.botsRequireInlineMention ?? true) && !inline) return;
+    const explicitlyAllowed = !msg.webhookId && Boolean(options?.allowedBotIds?.includes(msg.author.id));
+    if (explicitlyAllowed) {
+      if (!mentioned) return;
+    } else {
+      if (!options?.allowBots || options.allowBots === "none") return;
+      if (options.allowBots === "mentions" && !mentioned) return;
+      if ((options.botsRequireInlineMention ?? true) && !inline) return;
+    }
   }
   const matches = (channels?: string[]) =>
     channels?.some((id) => id === "*" || id === msg.channelId || id === parent);
@@ -80,7 +86,16 @@ export function inbound(msg: DiscordMessage, bot: string, options?: PersonalDisc
     author: msg.author.username,
     direct: !msg.guildId,
     addressed: !!(mentioned || free || joined || options?.requireMention === false),
-    text: named(msg.content.replace(mention, " ").trim(), msg.mentions.users?.values() ?? []),
+    text: options?.includeAttachments
+      ? [
+          named(msg.content.replace(mention, " ").trim(), msg.mentions.users?.values() ?? []),
+          ...Array.from(msg.attachments?.values?.() ?? []).map(
+            (att) => `[Attachment: ${att.name || "file"}](${att.url || ""})`,
+          ),
+        ]
+          .filter(Boolean)
+          .join("\n")
+      : named(msg.content.replace(mention, " ").trim(), msg.mentions.users?.values() ?? []),
     ...(msg.guildId ? { guild: msg.guildId } : {}),
     ...(thread ? { thread: msg.channelId } : {}),
     ...(roleGranted ? { roleGranted: true } : {}),
@@ -318,6 +333,10 @@ export function discord(
         partials: [Partials.Channel],
         makeCache: Options.cacheWithLimits({ ...Options.DefaultMakeCacheSettings, MessageManager: 0 }),
       });
+      client.once(Events.ClientReady, () => markOnline());
+      client.on(Events.ShardDisconnect, () => markReconnecting());
+      client.on(Events.ShardResume, () => markOnline());
+      client.once(Events.Invalidated, () => markInvalidated());
       if (options.commandSyncPolicy && options.commandSyncPolicy !== "off") {
         client.once(Events.ClientReady, (ready) => {
           void syncCommands(ready, options.commandSyncPolicy, signal).catch(() => {
