@@ -63,16 +63,16 @@ export function question(i: Hit, text: string) {
 }
 export const command = (name: string, description: string) =>
   new SlashCommandBuilder().setName(name).setDescription(description);
-export const draftCommands = () => [
-  command("status", "Review your private draft or most recent request").addStringOption((o) =>
+export const draftCommands = (names?: { status?: string; append?: string; cancel?: string }) => [
+  command(names?.status ?? "status", "Review your private draft or most recent request").addStringOption((o) =>
     o.setName("id").setDescription("Request ID"),
   ),
-  command("append", "Add text to your prompt")
+  command(names?.append ?? "append", "Add text to your prompt")
     .addStringOption((o) =>
       o.setName("prompt").setDescription("Additional instructions").setRequired(true).setMaxLength(6000),
     )
     .addStringOption((o) => o.setName("id").setDescription("Request ID")),
-  command("cancel", "Cancel your draft or queued request").addStringOption((o) =>
+  command(names?.cancel ?? "cancel", "Cancel your draft or queued request").addStringOption((o) =>
     o.setName("id").setDescription("Request ID"),
   ),
 ];

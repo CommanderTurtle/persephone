@@ -1319,3 +1319,268 @@ test("an admin clears somebody's usage without deleting a wish", async () => {
     w.close();
   }
 });
+
+test("custom YAML command aliases register cleanly and reject duplicates", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wish-alias-"));
+  const comfyDir = mkdtempSync(join(tmpdir(), "wish-alias-comfy-"));
+  for (const name of ["out", "pre", "input/persephone"]) mkdirSync(join(comfyDir, name), { recursive: true });
+  writeFileSync(join(comfyDir, "gen.json"), JSON.stringify(doc));
+  const q = new Queue(dir);
+  initShelf(dir);
+  const { client, hit, p } = fixture();
+  const comfy = fakeComfy(comfyDir, "alias1", "pre", true);
+  try {
+    expect(() =>
+      config.parse({
+        ...raw,
+        comfy_dir: comfyDir,
+        comfy_url: comfy.url,
+        commands: { wish: "imagine", status: "imagine" },
+      }),
+    ).toThrow("Command names must be unique");
+
+    const c = config.parse({
+      ...raw,
+      comfy_dir: comfyDir,
+      comfy_url: comfy.url,
+      commands: { wish: "imagine", limits: "quota", status: "draft", append: "add", cancel: "abort" },
+    });
+    const bot = wish(c, dir, client, q, new AbortController().signal, {
+      close() {},
+      async gate() {},
+      async review(_m, _i, _s, routes) {
+        return routes ? { category: "imagine" } : {};
+      },
+      async enhance() {
+        return "";
+      },
+    });
+    try {
+      expect(bot.commands.map((cmd) => cmd.toJSON().name)).toEqual(["imagine", "quota", "draft", "add", "abort"]);
+      const first = await bot.handle(hit("imagine", { prompt: asking }));
+      expect(String(first.content)).toContain("send /imagine again");
+      expect(q.active(p)?.body.route).toBe("create");
+      const statusView = await bot.handle(hit("draft", {}));
+      expect(String(statusView.content)).toContain("Choose the wording");
+      await bot.handle(hit("abort", {}));
+      expect(q.active(p)).toBeUndefined();
+    } finally {
+      bot.close();
+    }
+  } finally {
+    comfy.stop();
+    q.close();
+    rmSync(comfyDir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("non-JEV wish config routes deterministically, accepts explicit workflow, and renders without supervisor", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wish-nojev-"));
+  const comfyDir = mkdtempSync(join(tmpdir(), "wish-nojev-comfy-"));
+  for (const name of ["out", "pre", "input/persephone"]) mkdirSync(join(comfyDir, name), { recursive: true });
+  writeFileSync(join(comfyDir, "gen.json"), JSON.stringify(doc));
+  const q = new Queue(dir);
+  initShelf(dir);
+  const { client, hit, posted, p } = fixture();
+  const comfy = fakeComfy(comfyDir, "nojev1", "pre", true);
+  try {
+    expect(() =>
+      config.parse({
+        ...raw,
+        comfy_dir: comfyDir,
+        comfy_url: comfy.url,
+        workflows: {
+          create: { ...raw.workflows.create, success: [] },
+        },
+      }),
+    ).toThrow("success category");
+
+    const { supervisor: _sup, categories: _cat, ...noJevRaw } = raw;
+    const c = config.parse({
+      ...noJevRaw,
+      comfy_dir: comfyDir,
+      comfy_url: comfy.url,
+      workflows: {
+        create: {
+          ...raw.workflows.create,
+          success: [],
+          steps: [],
+          fields: [
+            { from: "prompt", node: 4574, field: "value" },
+            { from: "tag", path: ["9", "inputs", "script"] },
+          ],
+          suggest: false,
+        },
+        upscale: {
+          ...raw.workflows.upscale,
+          success: [],
+          steps: [],
+          fields: [{ from: "input", node: 4497, field: "image" }],
+          suggest: false,
+        },
+      },
+    });
+    const bot = wish(c, dir, client, q, new AbortController().signal, {
+      close() {},
+      async gate() {},
+      async review() {
+        throw new Error("review should not be called without categories");
+      },
+      async enhance() {
+        return "";
+      },
+    });
+    try {
+      const wishJson = bot.commands[0]!.toJSON() as { options?: { name: string }[] };
+      expect(wishJson.options?.some((o) => o.name === "workflow")).toBe(true);
+
+      await bot.handle(hit("wish", { prompt: asking }));
+      let t = q.active(p)!;
+      expect(t.body.route).toBe("create");
+
+      await bot.handle(hit(`confirm:${code(t)}`));
+      const submitted = q.next(c.guild_id)!;
+      await bot.step(submitted);
+      expect(q.get(submitted.id).status).toBe("sent");
+      expect(posted.length).toBeGreaterThanOrEqual(2);
+      expect(comfy.runs).toHaveLength(1);
+
+      await expect(
+        bot.handle(hit("wish", { prompt: asking, workflow: "create", tag: submitted.id })),
+      ).rejects.toThrow("text2img");
+    } finally {
+      bot.close();
+    }
+  } finally {
+    comfy.stop();
+    q.close();
+    rmSync(comfyDir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("per-workflow YAML command registers direct slash commands and validates uniqueness", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wish-wfcmd-"));
+  const comfyDir = mkdtempSync(join(tmpdir(), "wish-wfcmd-comfy-"));
+  for (const name of ["out", "pre", "input/persephone"]) mkdirSync(join(comfyDir, name), { recursive: true });
+  writeFileSync(join(comfyDir, "gen.json"), JSON.stringify(doc));
+  const q = new Queue(dir);
+  initShelf(dir);
+  const { client, hit, p } = fixture();
+  const comfy = fakeComfy(comfyDir, "wfcmd1", "pre", true);
+  try {
+    const { supervisor: _sup, categories: _cat, ...noJevRaw } = raw;
+    expect(() =>
+      config.parse({
+        ...noJevRaw,
+        comfy_dir: comfyDir,
+        comfy_url: comfy.url,
+        commands: { wish: false },
+        workflows: {
+          create: {
+            ...raw.workflows.create,
+            command: "imagine",
+            success: [],
+            steps: [],
+            fields: [{ from: "prompt", node: 4574, field: "value" }],
+            suggest: false,
+          },
+          upscale: {
+            ...raw.workflows.upscale,
+            success: [],
+            steps: [],
+            fields: [{ from: "input", node: 4497, field: "image" }],
+            suggest: false,
+          },
+        },
+      }),
+    ).toThrow("Set command on every workflow");
+
+    expect(() =>
+      config.parse({
+        ...noJevRaw,
+        comfy_dir: comfyDir,
+        comfy_url: comfy.url,
+        workflows: {
+          create: {
+            ...raw.workflows.create,
+            command: "limits",
+            success: [],
+            steps: [],
+            fields: [{ from: "prompt", node: 4574, field: "value" }],
+            suggest: false,
+          },
+        },
+      }),
+    ).toThrow("Command names must be unique");
+
+    const c = config.parse({
+      ...noJevRaw,
+      comfy_dir: comfyDir,
+      comfy_url: comfy.url,
+      commands: { wish: false },
+      workflows: {
+        create: {
+          ...raw.workflows.create,
+          command: "imagine",
+          description: "Generate a new image",
+          success: [],
+          steps: [],
+          fields: [{ from: "prompt", node: 4574, field: "value" }],
+          suggest: true,
+        },
+        upscale: {
+          ...raw.workflows.upscale,
+          command: "upscale",
+          description: "Upscale an image",
+          success: [],
+          steps: [],
+          fields: [{ from: "input", node: 4497, field: "image" }],
+          suggest: false,
+        },
+      },
+    });
+    const bot = wish(c, dir, client, q, new AbortController().signal, {
+      close() {},
+      async gate() {},
+      async review() {
+        throw new Error("review should not be called for direct workflow command");
+      },
+      async enhance() {
+        return "enhanced";
+      },
+    });
+    try {
+      expect(bot.commands.map((cmd) => cmd.toJSON().name)).toEqual([
+        "imagine",
+        "upscale",
+        "limits",
+        "status",
+        "append",
+        "cancel",
+      ]);
+      const upscaleJson = bot.commands[1]!.toJSON() as { options?: { name: string; required?: boolean }[] };
+      expect(upscaleJson.options?.find((o) => o.name === "prompt")?.required).toBe(false);
+
+      const view = await bot.handle(hit("imagine", { prompt: asking }));
+      expect(String(view.content)).toContain("send /imagine again");
+      expect(q.active(p)?.body.route).toBe("create");
+
+      await bot.handle(hit("imagine", { prompt: asking }));
+      const drafted = q.active(p)!;
+      await bot.handle(hit(`confirm:${code(drafted)}`));
+      const published = q.next(c.guild_id)!;
+      await bot.step(published);
+      await bot.handle(hit("upscale", { tag: published.id }));
+      expect(q.active(p)?.body.route).toBe("upscale");
+    } finally {
+      bot.close();
+    }
+  } finally {
+    comfy.stop();
+    q.close();
+    rmSync(comfyDir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
