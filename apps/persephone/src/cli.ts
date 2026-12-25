@@ -34,6 +34,7 @@ const help = [
   "  --config APP.yml serve   start one standalone Discord app (plan or doctor to check)",
   "  --config MANIFEST.json   serve every enabled service the manifest lists; NAME picks some",
   "  web [--dev-localhost] run the separate OMP Sessions web gateway; see web --help",
+  "  dashboard [--port PORT] run the read-only operator dashboard; see dashboard --help",
   "",
   "Examples: persephone plan helper   |   persephone serve personal helper",
   "Default: ~/.config/persephone/config.yaml (or legacy .json); see apps/persephone/README.md",
@@ -251,6 +252,10 @@ export async function main(argv: string[]) {
   if (argv[0] === "web") {
     const { web } = await import("./web.ts");
     return web(argv.slice(1));
+  }
+  if (argv[0] === "dashboard") {
+    const { dashboard } = await import("./dashboard.ts");
+    return dashboard(argv.slice(1));
   }
   const {
     positionals: [command, ...names],
