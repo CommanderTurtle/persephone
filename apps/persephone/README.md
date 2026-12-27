@@ -298,7 +298,7 @@ Never put personal accounts, tokens, host files or your normal desktop there.
   1–1440 and `maxPerWindow` 1–1000. What the gate declines never counts against
   the window. On the first question past the cap, discard that sender's queued
   messages, attempt one 🐢 reaction (a text notice elsewhere) and mute the sender
-  until its oldest counted question ages out of the window, so the turtle lands
+  until its oldest counted question ages out of the window, so the 🐢 lands
   once per window rather than per message. Mutes survive a restart; admitted
   turns that later fail still count, so a looping error cannot spend the budget
   again. Counting is independent of `memoryDays`: a profile with no stored

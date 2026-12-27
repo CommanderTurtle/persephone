@@ -19,7 +19,7 @@ test("virtual shelf: no outside, hidden or linked paths; numbered paging, litera
     writeFileSync(join(root, ".env"), "Foo-SECRET");
     symlinkSync(dir, join(root, "out"), "junction");
     // A real log root, the shape state.ts writes: one directory per room, one dated file per day.
-    const room = "1528919988843446392";
+    const room = "1000000000000000002";
     const log = join(dir, "log");
     mkdirSync(join(log, room), { recursive: true });
     const archive = new Log(log, 2);

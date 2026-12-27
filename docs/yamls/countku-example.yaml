@@ -9,3 +9,24 @@ register_commands: true
 # Optional: restrict commands and counting to one server. Omit it to serve every server
 # the bot has joined. Numeric ID, quoted so YAML keeps it a string.
 # guild_id: "100000000000000002"
+# Optional: the only channels this instance plays in. Outside them nothing counts, reacts or
+# takes a slash command, and a channel option pointing elsewhere is refused -- so the game's
+# footprint is YAML rather than per-channel Discord overwrites. Omit it for every visible channel.
+# channels: ["100000000000000004"]
+# How long a moderator's ❌ suspends a designated griefer's protection, in minutes (1-1440).
+grief_suspension_minutes: 15
+# The Countku rank: a guild role that one correct count puts on the player, and that drops
+# itself once the window passes without another count. /trophy gives it up early; while this
+# is false there is no /trophy at all. The bot needs Manage Roles, on a role positioned above
+# the rank role, or it logs that it could not reach the role and the count stays unaffected.
+role_enabled: false
+# Role ID, quoted so YAML keeps it a string. Required when role_enabled is true; inert once it
+# is false again, and switching off never strips what people already hold. The role has to be an
+# ordinary one -- Discord will not let a bot assign a managed bot role to a member.
+# role_id: "100000000000000003"
+# How long one correct count holds the rank, and how often the drop pass runs (1-72, 1-240).
+role_window_hours: 24
+role_sweep_minutes: 5
+# The member who owns this instance: they may run /countku, /chat and /griefer without Manage
+# Server, and they alone may /trophy somebody else's rank. Everyone may give up their own.
+# admin_user_id: "100000000000000001"

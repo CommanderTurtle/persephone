@@ -9,6 +9,20 @@ import {
 } from "discord.js";
 import type { Store } from "./store.ts";
 
+// The guild rank: which role carries it, and how long one correct count keeps it. Absent for an
+// instance with no rank at all.
+export type Rank = { role: string; windowMs: number };
+
+// What the service YAML says about who may act and where: the rank, the member who owns the
+// instance, the channels Countku answers in, and how long a moderator's ❌ suspends a griefer's
+// protection. `channels` absent means every channel the guild shows the bot.
+export type Managed = {
+  rank?: Rank | undefined;
+  admin?: string | undefined;
+  channels?: readonly string[] | undefined;
+  suspensionMinutes?: number | undefined;
+};
+
 function command(name: string, description: string) {
   return new SlashCommandBuilder()
     .setName(name)
@@ -64,6 +78,19 @@ export const commands = [
     .addChannelOption(target),
 ];
 
+// Giving up a rank is self-service, so unlike the commands above it carries no Manage Server
+// gate. The optional target is honoured only for the administrator named in the service YAML.
+export const trophy = new SlashCommandBuilder()
+  .setName("trophy")
+  .setDescription("Give up the Countku rank; the next correct count wins it back.")
+  .setDefaultMemberPermissions(null)
+  .addUserOption((option) =>
+    option.setName("user").setDescription("Administrator: give up another member's rank."),
+  );
+
+// What this instance registers and answers: /trophy exists exactly while the rank is enabled.
+export const commandSet = (rank: boolean) => (rank ? [...commands, trophy] : commands);
+
 function grieferIds(source: string) {
   const users = new Set<string>();
   for (const entry of source.split(/[\s,]+/u).filter(Boolean)) {
@@ -77,14 +104,57 @@ function grieferIds(source: string) {
 
 const onOff = (enabled: boolean | number) => (enabled ? "on" : "off");
 
-export async function manage(input: ChatInputCommandInteraction, store: Store) {
+// /trophy ends the window early instead of waiting it out, and says so only to the member who
+// used it: giving up a rank is private, and no count ever prints a private line either. There is
+// no waiting period -- the next correct count wins the rank straight back. The ledger goes first,
+// so a rank the bot cannot reach in Discord still stops being held when it is handed back.
+async function giveUp(
+  input: ChatInputCommandInteraction,
+  store: Store,
+  guild: string,
+  privateReply: (content: string) => Promise<unknown>,
+  managed?: Managed,
+) {
+  const rank = managed?.rank;
+  if (!rank) return privateReply("The Countku rank is not enabled for this instance.");
+  const named = input.options.getUser("user");
+  if (named && (named.bot || managed?.admin !== input.user.id))
+    return privateReply("Only the Countku administrator can give up someone else's rank.");
+  const holder = named?.id ?? input.user.id;
+  // One member shape for both cases: an interaction's own member can arrive as raw API data,
+  // whose roles carry no manager to take the role off with.
+  const member = await input.guild?.members.fetch(holder).catch(() => null);
+  if (!member) return privateReply("That member is not in this server.");
+  store.strip(guild, holder);
+  try {
+    if (member.roles.cache.has(rank.role)) await member.roles.remove(rank.role, "Countku trophy");
+  } catch {
+    console.error("Countku could not remove its rank role; check Manage Roles and role position.");
+  }
+  // A name, not a mention: a line only its reader can see must not ping someone who cannot read it.
+  return privateReply(
+    named
+      ? `Took the Countku rank from ${member.displayName}. One correct count wins it back.`
+      : "You gave up the Countku rank. One correct count wins it back.",
+  );
+}
+
+export async function manage(input: ChatInputCommandInteraction, store: Store, managed?: Managed) {
   const { guildId, commandName, options } = input;
   const privateReply = (content: string) => input.reply({ content, flags: MessageFlags.Ephemeral });
   if (!guildId) return privateReply("Countku channels belong to a server.");
-  if (!input.memberPermissions?.has(PermissionFlagsBits.ManageGuild))
+  // A rank belongs to its holder, so /trophy answers ahead of the Manage Server gate.
+  if (commandName === "trophy") return giveUp(input, store, guildId, privateReply, managed);
+  // The member the YAML names owns this instance, so they need no Manage Server to configure it.
+  const admin = input.user.id === managed?.admin;
+  if (!admin && !input.memberPermissions?.has(PermissionFlagsBits.ManageGuild))
     return privateReply("Manage Server is required to manage Countku.");
 
   const channel = options.getChannel("channel")?.id ?? input.channelId;
+  // A narrowed instance answers nowhere else, so nobody can reach past the YAML with a channel:
+  // option. The member who owns it can.
+  if (!admin && managed?.channels && !managed.channels.includes(channel))
+    return privateReply("That channel is outside this Countku instance's configured channels.");
   const mention = `<#${channel}>`;
   const action = commandName === "countku" ? options.getSubcommand() : commandName;
   const run = store.get(channel);

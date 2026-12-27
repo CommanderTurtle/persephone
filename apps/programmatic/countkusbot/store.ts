@@ -44,12 +44,20 @@ function initialize(db: Database) {
     handled_at INTEGER, moderator_id TEXT,
     FOREIGN KEY (channel_id, user_id) REFERENCES countku_griefers(channel_id, user_id) ON DELETE CASCADE
   )`);
+  // The rank belongs to a member of the server, not to one counting channel, so it keys there.
+  db.run(`CREATE TABLE IF NOT EXISTS countku_roles (
+    guild_id TEXT NOT NULL, user_id TEXT NOT NULL, earned_at INTEGER NOT NULL,
+    PRIMARY KEY (guild_id, user_id)
+  )`);
 }
 
 export class Store {
   private readonly db: Database;
+  // How long a moderator's ❌ suspends a griefer's protection; the service YAML owns the length.
+  private readonly suspensionMs: number;
 
-  constructor(path: string) {
+  constructor(path: string, suspensionMs = 15 * 60_000) {
+    this.suspensionMs = suspensionMs;
     if (path !== ":memory:") {
       mkdirSync(dirname(path), { mode: 0o700, recursive: true });
       const file = lstatSync(path, { throwIfNoEntry: false });
@@ -179,9 +187,32 @@ export class Store {
           `UPDATE countku_griefers SET suspended_until=max(suspended_until, ?)
         WHERE channel_id=? AND user_id=?`,
         )
-        .run(now + 15 * 60_000, channel, block.user_id);
+        .run(now + this.suspensionMs, channel, block.user_id);
       this.reset(channel);
       return { user: block.user_id, previous: run.count };
     })();
+  }
+
+  // The rank: one correct count earns it, and only another correct count keeps the window open.
+  earn(guild: string, user: string, now = Date.now()) {
+    this.db
+      .query(
+        `INSERT INTO countku_roles (guild_id, user_id, earned_at) VALUES (?,?,?)
+      ON CONFLICT(guild_id, user_id) DO UPDATE SET earned_at=excluded.earned_at`,
+      )
+      .run(guild, user, now);
+  }
+
+  strip(guild: string, user: string) {
+    this.db.query("DELETE FROM countku_roles WHERE guild_id=? AND user_id=?").run(guild, user);
+  }
+
+  // Holders whose window has run out, oldest earning first, so a long gap drains in order.
+  expired(now: number, windowMs: number) {
+    return this.db
+      .query<{ guild_id: string; user_id: string }, [number]>(
+        "SELECT guild_id, user_id FROM countku_roles WHERE earned_at<=? ORDER BY earned_at",
+      )
+      .all(now - windowMs);
   }
 }
