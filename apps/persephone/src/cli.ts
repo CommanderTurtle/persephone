@@ -13,6 +13,7 @@ import { Pairing } from "./pairing.ts";
 import { parseProfiles, readSettings } from "./settings.ts";
 import { secret, type Profile } from "./config.ts";
 import { Gateway, split } from "./gateway.ts";
+import { Ledger } from "./dura.ts";
 import { checkOmp } from "./launch.ts";
 import { planRobo, runRobo, setupRobo } from "./robo.ts";
 import { check, checkWorkers, review, transport } from "./setup.ts";
@@ -157,6 +158,9 @@ async function serve(selected: Profile[], root: string, omp: string, apps: AppHa
       const pairs =
         p.kind === "personal" && p.messaging && !p.messaging.allUsers ? new Pairing(root, p) : undefined;
       const gateway = new Gateway(p, io, state, agent(omp, p, state, io), undefined, pairs, renderHeld);
+      // One durable ledger per profile store, beside state.sqlite under the same private directory;
+      // one writer, which the single-process serve model already guarantees. listen() closes it.
+      gateway.attachLedger(await Ledger.open(state.dir, gateway.runners()));
       await gateway.listen(stop.signal);
     } catch (e) {
       if (!stop.signal.aborted) {

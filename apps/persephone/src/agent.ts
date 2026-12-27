@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { answerWithinTurn, ompSessionText } from "./dura.ts";
 import { card, emoji } from "./card.ts";
 import { Desktop } from "./desktop.ts";
 import { computer } from "./computer.ts";
@@ -12,6 +13,9 @@ import type { Session } from "./sessions.ts";
 import type { State } from "./state.ts";
 import { tool, words } from "./tool.ts";
 
+/** Ledger context: the durable task's idempotency tag; recovery reads OMP's own transcript. */
+export type RunContext = { marker?: string };
+
 export type Run = (
   m: Message,
   tone: string,
@@ -19,10 +23,11 @@ export type Run = (
   session?: Session,
   personal?: Personal,
   steering?: Steering,
-) => Promise<{ text: string; media?: Media }>;
+  context?: RunContext,
+) => Promise<{ text: string; media?: Media; recovered?: boolean; session?: string }>;
 
 export function agent(omp: string, p: Agent, state: State, transport: Transport): Run {
-  return async (m, tone, signal, session, personal, steering) => {
+  return async (m, tone, signal, session, personal, steering, context) => {
     const vm = p.kind === "discord-public" && p.computer ? new Desktop(p.computer, signal) : undefined;
     const media: Media = { cards: [], images: new Map() };
     const tools: Tool[] = [];
@@ -52,17 +57,26 @@ export function agent(omp: string, p: Agent, state: State, transport: Transport)
       }
     }
     try {
+      const plan = launch(personal ?? p, m, state.dir, tone, session);
+      const question = session?.prompt ?? m.text;
+      // A resumed durable task asks before it spends: if this channel's OMP transcript already
+      // carries the tagged turn inside its one-turn window, that answer is the answer.
+      if (context?.marker && plan.transcript) {
+        const stored = ompSessionText(plan.transcript.dir, plan.transcript.id);
+        const prior = stored === undefined ? undefined : answerWithinTurn(stored, context.marker);
+        if (prior !== undefined) return { text: prior, recovered: true, session: plan.transcript.id };
+      }
       const text = await prompt(
         omp,
-        launch(personal ?? p, m, state.dir, tone, session),
-        session?.prompt ?? m.text,
+        plan,
+        context?.marker ? question + "\n" + context.marker : question,
         tools,
         signal,
         session?.command,
         p.kind === "discord-public" ? m.author : session?.speaker,
         steering,
       );
-      return { text, media };
+      return { text, media, ...(plan.transcript ? { session: plan.transcript.id } : {}) };
     } finally {
       await vm?.close();
     }

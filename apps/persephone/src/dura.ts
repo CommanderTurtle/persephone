@@ -52,8 +52,14 @@ export type TurnResult = { text: string; media?: Media; recovered?: boolean; ses
  * answer — text delivery repeats, media publication does not survive a crash by design.
  */
 export interface LedgerRunners {
-  turn(m: LedgerMessage, signal: AbortSignal): Promise<TurnResult>;
-  deliver(m: LedgerMessage, text: string, media: Media | undefined, signal: AbortSignal): Promise<void>;
+  turn(m: LedgerMessage, externalId: string, signal: AbortSignal): Promise<TurnResult>;
+  deliver(
+    m: LedgerMessage,
+    text: string,
+    media: Media | undefined,
+    externalId: string,
+    signal: AbortSignal,
+  ): Promise<void>;
 }
 
 export type RunResult = { answer: string; recovered: boolean };
@@ -226,7 +232,7 @@ export class Ledger {
               return;
             }
           }
-          const result = await runners.turn(message, runtime.signal);
+          const result = await runners.turn(message, externalId, runtime.signal);
           await runtime.commit(
             async (tx) => {
               const record = await tx.appendEntry(task.conversationId, {
@@ -259,7 +265,7 @@ export class Ledger {
         // Delivery repeats are the accepted cost of a crash between commit and send; the model never is.
         deliver: async (task, runtime, taskContext) => {
           const checkpoint = task.state.checkpoint;
-          await runners.deliver(task.input.message, checkpoint.answer, undefined, runtime.signal);
+          await runners.deliver(task.input.message, checkpoint.answer, undefined, task.input.externalId, runtime.signal);
           await runtime.commit(
             async (tx) => {
               const doc = await tx.doc(Channel, task.conversationId);

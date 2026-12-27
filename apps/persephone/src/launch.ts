@@ -80,6 +80,7 @@ export function launch(p: Agent, m: Message, dir: string, tone: string, session?
   // session's own instructions, never in the key: a reworded instruction must not start a new
   // conversation, and a profile's persona must not churn one.
   const store = p.kind === "personal" && p.sessionStore === "workspace";
+  let transcript: { dir: string; id: string } | undefined;
   if ((p.kind === "personal" || session) && !session?.ephemeral) {
     const h = digest(
       p.id,
@@ -101,7 +102,10 @@ export function launch(p: Agent, m: Message, dir: string, tone: string, session?
       // A CLI resume by ID may follow another project. Bind only inside OMP's actual cwd store via RPC.
       workspace = { id: uuid, explicitModel: !!model };
       args.push("--session-id", randomUUID());
-    } else args.push("--session-dir", join(dir, "sessions"), "--session-id", uuid);
+    } else {
+      args.push("--session-dir", join(dir, "sessions"), "--session-id", uuid);
+      transcript = { dir: join(dir, "sessions"), id: uuid };
+    }
   } else args.push("--no-session");
   // An RPC conversation can outlive one message. Per-turn trusted guidance goes in this process's prompt.
   const instructions = session?.instructions ?? p.persona;
@@ -124,5 +128,8 @@ export function launch(p: Agent, m: Message, dir: string, tone: string, session?
   for (const [name, value] of Object.entries(mcp?.env ?? {})) env[name] = value;
   return { args, cwd: p.kind === "personal" ? p.cwd : join(dir, "empty"), env,
     ...(session?.effort ? { effort: session.effort } : {}),
-    ...(workspace ? { workspace } : {}) };
+    ...(workspace ? { workspace } : {}),
+    // Where OMP's own transcript for this turn lives when the connector's private store is used;
+    // the durable ledger's recovery probe reads exactly this file, never a guess.
+    ...(transcript ? { transcript } : {}) };
 }

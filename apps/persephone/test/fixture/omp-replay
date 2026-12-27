@@ -1,0 +1,5 @@
+#!/usr/bin/env bun
+// Spawned as the `omp` binary itself: launch() prepends its own flags, so the replay mode rides
+// the environment instead of argv.
+process.env.FIXTURE_MODE = process.env.FIXTURE_MODE ?? "replay";
+await import("./omp.ts");

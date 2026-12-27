@@ -1,11 +1,14 @@
 import type { Run } from "./agent.ts";
+import { digest } from "./launch.ts";
+import type { Ledger, LedgerMessage, LedgerRunners, TurnResult } from "./dura.ts";
+import { marker } from "./dura.ts";
 import type { Steering } from "./rpc.ts";
 import { session, visible } from "./sessions.ts";
 import { commandAccess } from "./commands.ts";
 import type { Pairing } from "./pairing.ts";
 import { admitted, routed, conversation, needsGate, secret, type Agent } from "./config.ts";
 import { classify } from "./gate.ts";
-import type { Message, Transport } from "./platform.ts";
+import type { Media, Message, Transport } from "./platform.ts";
 import type { State } from "./state.ts";
 
 export function* split(text: string) {
@@ -28,6 +31,29 @@ function reason(e: unknown) {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** Stable claim id for one message: room scope, transport id, sender — the shape `state.ts` uses. */
+export function externalId(where: string, id: string, sender: string) {
+  return digest(where, id, sender);
+}
+
+/** Drop the ephemeral interaction handle before a message enters the durable ledger. */
+function ledgerize(m: Message): LedgerMessage {
+  const { respond: _respond, ...stored } = m;
+  return stored;
+}
+
+function unledgerize(stored: LedgerMessage): Message {
+  return { ...stored };
+}
+
+type Answered = {
+  m: Message;
+  text: string;
+  media?: Media;
+  recovered?: boolean;
+  session?: string;
+};
+
 export class Gateway {
   private queue: Message[] = [];
   private active = new Map<Promise<void>, {
@@ -38,6 +64,13 @@ export class Gateway {
   }>();
   private stop = new AbortController();
   private count = 0;
+  private ledger: Ledger | undefined;
+  // Durable-mode bookkeeping: admitted messages waiting for their task, and the prepared copy
+  // delivery should use. In-memory on purpose: a crash replays intake and re-prepares.
+  private awaiting = new Map<string, { m: Message; sender: string }>();
+  private prepared = new Map<string, { m: Message; sender: string }>();
+  private pendingSenders = new Map<string, number>();
+  private pendingTotal = 0;
   constructor(
     private p: Agent,
     private io: Transport,
@@ -49,6 +82,20 @@ export class Gateway {
     // Injected, because a connector that serves one box without a GPU handoff has no reason to ask.
     private renderHeld: () => boolean = () => false,
   ) {}
+
+  /** Attach the durable ledger; from this point intake claims there, and runs are durable tasks. */
+  attachLedger(ledger: Ledger) {
+    this.ledger = ledger;
+  }
+
+  /** Where a message's durable conversation lives: the same key that serializes its turns. */
+  private ledgerKey(m: Message) {
+    return conversation(m, this.p);
+  }
+
+  private claimId(m: Message) {
+    return externalId(digest(m.guild, m.room, m.thread), m.id, m.sender);
+  }
 
   private keys(m: Message) {
     if (this.p.kind === "discord-public") return [m.sender];
@@ -101,6 +148,10 @@ export class Gateway {
           entry.cancel.abort();
           cancelled = true;
         }
+      if (this.ledger) {
+        // Durable mode: queued turns live as waiting tasks, not in this process's queue.
+        cancelled = (await this.ledger.abortChannel(key)) > 0 || cancelled;
+      }
       const before = this.queue.length;
       this.queue = this.queue.filter((q) => {
         const keys = this.keys(q);
@@ -109,6 +160,16 @@ export class Gateway {
         return false;
       });
       return this.note(m, cancelled || before !== this.queue.length ? "Stopped." : "Nothing running.");
+    }
+    if (this.ledger) {
+      if (this.pendingTotal >= 64 || (this.pendingSenders.get(m.sender) ?? 0) >= 4) return;
+      const taskId = await this.ledger.intake(this.ledgerKey(m), this.claimId(m), ledgerize(m));
+      if (taskId === null) return; // replayed backlog: claimed, entered, and answered already
+      this.state.claim(m); // dual-write while rollback paths still read the seen table
+      this.awaiting.set(this.claimId(m), { m, sender: m.sender });
+      this.pendingTotal++;
+      this.pendingSenders.set(m.sender, (this.pendingSenders.get(m.sender) ?? 0) + 1);
+      return true;
     }
     if (this.queue.length >= 64 || this.queue.filter((q) => q.sender === m.sender).length >= 4) return;
     if (!this.state.claim(m)) return;
@@ -156,11 +217,23 @@ export class Gateway {
     }
   }
 
-  private async turn(m: Message, cancel: AbortSignal, steering: Steering) {
+  /**
+   * Everything between the gate and an answer, shared by the in-process pump and the durable task:
+   * render handoff, classification, limits, session config, the OMP turn. Returns the prepared
+   * message and visible text, or undefined when the path stayed silent (declined, muted, held).
+   */
+  private async answered(
+    m: Message,
+    cancel: AbortSignal,
+    steering: Steering,
+    externalIdForTurn?: string,
+    onPrepared?: () => void,
+    scope?: AbortSignal,
+  ): Promise<Answered | undefined> {
     const deadline = AbortSignal.timeout(this.p.timeout * 1000);
-    const signal = AbortSignal.any([deadline, cancel, this.stop.signal]);
-    let prepared = false;
-    let ok = false;
+    // `scope` is the durable task's own abort: the ledger's close must be able to stop a turn even
+    // though neither the gateway nor the user has stopped — `Harness.close` waits for it unconditionally.
+    const signal = AbortSignal.any([deadline, cancel, this.stop.signal, ...(scope ? [scope] : [])]);
     let timedOut = false;
     const expire = () => {
       if (this.stop.signal.aborted || cancel.aborted) return;
@@ -192,7 +265,8 @@ export class Gateway {
       if (decision === null) {
         // Keep a declined prompt out of a future restart's backlog, without saving its text.
         if (this.state.log) this.state.logged(m.thread ?? m.room, m.id, Date.now());
-        return m.respond ? this.note(m, "This request was declined.") : undefined;
+        if (m.respond) await this.note(m, "This request was declined.");
+        return;
       }
       const nudge = typeof decision !== "string" && !!personal;
       const tone = typeof decision === "string" ? decision : decision.nudge;
@@ -221,7 +295,7 @@ export class Gateway {
       if (this.io.prepare && !(controlled && original.trimStart().startsWith("/"))) {
         m = await this.io.prepare(m, signal);
         signal.throwIfAborted();
-        prepared = true;
+        onPrepared?.();
       }
       const cfg = nudge
         ? { ephemeral: true, model: personal?.model, generation: 0, speaker: undefined, silence: false, command: undefined }
@@ -230,42 +304,143 @@ export class Gateway {
           : undefined;
       // Backfill is prompt context, not part of the author's current archive entry.
       this.state.record({ ...m, text: original });
-      const result = typeof cfg === "string"
-        ? { text: cfg, media: undefined }
-        : await this.run(m, tone, signal, cfg, effective,
-            cfg && !cfg.ephemeral && !cfg.command && !m.route?.startThread ? steering : undefined);
+      const result: { text: string; media?: Media; recovered?: boolean; session?: string } = typeof cfg === "string"
+        ? { text: cfg }
+        : await this.run(
+            m,
+            tone,
+            signal,
+            cfg,
+            effective,
+            cfg && !cfg.ephemeral && !cfg.command && !m.route?.startThread ? steering : undefined,
+            externalIdForTurn === undefined ? undefined : { marker: marker(externalIdForTurn) },
+          );
       signal.throwIfAborted();
-      const text = cfg && typeof cfg !== "string" ? visible(result.text, cfg.silence) : result.text;
       deadline.removeEventListener("abort", expire);
-      const delivery = AbortSignal.any([this.stop.signal, cancel, AbortSignal.timeout(60000)]);
-      let chunkIndex = 0;
-      for (const chunk of split(text)) {
-        delivery.throwIfAborted();
-        await this.io.send({ ...m, chunkIndex: chunkIndex++ }, chunk, delivery);
+      const text = cfg && typeof cfg !== "string" ? visible(result.text, cfg.silence) : result.text;
+      return {
+        m,
+        text,
+        ...(result.media ? { media: result.media } : {}),
+        ...(result.recovered ? { recovered: true } : {}),
+        ...(result.session ? { session: result.session } : {}),
+      };
+    } catch (e) {
+      if (this.stop.signal.aborted) return;
+      const aborted = signal.aborted;
+      if (!aborted) {
+        console.error("Gate, agent or delivery failed; not replaying");
+        throw e;
       }
-      this.state.record(m, text);
-      const media = result.media;
-      if (media && (media.cards.length || media.images.size)) await this.io.publish?.(m, media, delivery);
+      const notify = AbortSignal.any([this.stop.signal, AbortSignal.timeout(5000)]);
+      if (m.respond) await this.note(m, cancel.aborted ? "Stopped." : timedOut ? "🐢 Timed out." : "Command failed.");
+      else if (cancel.aborted) return;
+      else if (timedOut) {
+        if (this.io.react) await this.io.react(m, "🐢", notify);
+        else await this.io.send(m, "🐢 Timed out. Please wait before asking again.", notify);
+      }
+      return;
+    } finally {
+      deadline.removeEventListener("abort", expire);
+    }
+  }
+
+  /** Send one committed answer: chunked, bounded, and the archive records it under a<id>. */
+  private async send(m: Message, text: string, signal: AbortSignal) {
+    let chunkIndex = 0;
+    for (const chunk of split(text)) {
+      signal.throwIfAborted();
+      await this.io.send({ ...m, chunkIndex: chunkIndex++ }, chunk, signal);
+    }
+  }
+
+  /** The in-process turn: answered, then delivered, with the interaction lifecycle closed. */
+  private async turn(m: Message, cancel: AbortSignal, steering: Steering) {
+    let ok = false;
+    let prepared = false;
+    try {
+      const out = await this.answered(m, cancel, steering, undefined, () => (prepared = true));
+      if (!out) return;
+      const delivery = AbortSignal.any([this.stop.signal, cancel, AbortSignal.timeout(60000)]);
+      await this.send(out.m, out.text, delivery);
+      this.state.record(out.m, out.text);
+      const media = out.media;
+      if (media && (media.cards.length || media.images.size)) await this.io.publish?.(out.m, media, delivery);
       ok = true;
     } catch {
       if (this.stop.signal.aborted) return;
-      if (m.respond)
-        return this.note(m, cancel.aborted ? "Stopped." : timedOut ? "🐢 Timed out." : "Command failed.");
-      if (cancel.aborted) return;
-      if (!timedOut) {
-        console.error("Gate, agent or delivery failed; not replaying");
-        return;
-      }
-      const notify = AbortSignal.any([this.stop.signal, AbortSignal.timeout(5000)]);
-      if (this.io.react) await this.io.react(m, "🐢", notify);
-      else await this.io.send(m, "🐢 Timed out. Please wait before asking again.", notify);
+      const stopped = cancel.aborted;
+      if (m.respond) return this.note(m, stopped ? "Stopped." : "Command failed.");
+      if (stopped) return;
+      console.error("Turn failed; not replaying");
     } finally {
-      deadline.removeEventListener("abort", expire);
       if (prepared && this.io.finish && !this.stop.signal.aborted)
-        await this.io
+        await this
+          .io
           .finish(m, ok, AbortSignal.any([this.stop.signal, AbortSignal.timeout(5000)]))
           .catch(() => {});
     }
+  }
+
+  /**
+   * The durable task's work, wired to `Ledger.open`: `turn` answers once (a resumed task probes
+   * OMP's transcript first), `deliver` posts the committed text and may run again after a crash.
+   */
+  runners(): LedgerRunners {
+    return {
+      turn: async (stored, external, signal) => {
+        const waiting = this.awaiting.get(external) ?? this.prepared.get(external);
+        this.awaiting.delete(external);
+        const m = waiting?.m ?? unledgerize(stored);
+        const sender = waiting?.sender ?? m.sender;
+        const cancel = new AbortController();
+        const steering: Steering = {};
+        const job = this.answered(m, cancel.signal, steering, external, undefined, signal);
+        // Register the live run under a promise handle so /stop and steering find it unchanged.
+        const handle = job.then(() => {});
+        this.active.set(handle, { keys: this.keys(m), cancel, sender, steering });
+        let out: Answered | undefined;
+        try {
+          out = await job;
+        } finally {
+          this.active.delete(handle);
+        }
+        // A ledger close interrupts the turn without an answer; committing "nothing" then would
+        // seal an empty reply. Leave the phase pending so the next process reruns (and probes).
+        if (signal.aborted) throw signal.reason ?? new Error("Ledger stopped mid-turn");
+        if (!out) return { text: "" };
+        this.prepared.set(external, { m: out.m, sender });
+        // Media is published inside the turn phase: publishing is not replayable, text delivery is.
+        const media = out.media;
+        if (media && (media.cards.length || media.images.size)) {
+          const publish = AbortSignal.any([this.stop.signal, AbortSignal.timeout(60000)]);
+          await this.io.publish?.(out.m, media, publish).catch(() => {});
+        }
+        const result: TurnResult = { text: out.text };
+        if (out.recovered) result.recovered = true;
+        if (out.session) result.session = out.session;
+        return result;
+      },
+      deliver: async (stored, text, _media, external, signal) => {
+        const ready = this.prepared.get(external);
+        this.prepared.delete(external);
+        const m = ready?.m ?? unledgerize(stored);
+        const delivery = AbortSignal.any([this.stop.signal, signal, AbortSignal.timeout(60000)]);
+        try {
+          if (text) await this.send(m, text, delivery);
+          this.state.record(m, text); // dual-write until the archive projects from ledger entries
+        } finally {
+          const left = (this.pendingSenders.get(ready?.sender ?? m.sender) ?? 1) - 1;
+          this.pendingSenders.set(ready?.sender ?? m.sender, left > 0 ? left : 0);
+          this.pendingTotal = Math.max(0, this.pendingTotal - 1);
+          if (this.io.finish && !this.stop.signal.aborted)
+            await this
+              .io
+              .finish(m, !!text, AbortSignal.any([this.stop.signal, AbortSignal.timeout(5000)]))
+              .catch(() => {});
+        }
+      },
+    };
   }
 
   async idle() {
@@ -291,7 +466,15 @@ export class Gateway {
         for (const row of rows) {
           if (this.p.allow && (!row.sender || !this.p.allow.includes(row.sender))) continue;
           eligible++;
-          if (row.at > horizon && this.state.file(room, row.id, row.at, row.author, row.body)) fresh++;
+          const at = row.at;
+          const claim = this.ledger
+            ? (await this.ledger.fileObserved(
+                "history:" + digest(room),
+                externalId(digest(undefined, room, undefined), row.id, row.sender ?? ""),
+                { id: row.id, room, sender: row.sender ?? "", text: row.body, direct: false, addressed: false },
+              )) && this.state.file(room, row.id, at, row.author, row.body)
+            : this.state.file(room, row.id, at, row.author, row.body);
+          if (at > horizon && claim) fresh++;
         }
         if (!batch.before || batch.before === before || (eligible && !fresh) ||
             rows.some((row) => row.at <= horizon)) break;
@@ -314,11 +497,18 @@ export class Gateway {
     }, 3600000);
     try {
       scope.throwIfAborted();
+      if (this.ledger) {
+        // Durable startup order: unfinished turns commit first, then the backlog catches up.
+        await this.ledger.ready();
+      }
       await this.catchUp(scope);
       const observe = this.p.kind === "discord-public" && this.p.discord.messageContent && this.state.log
         ? (m: Message) => {
             if (scope.aborted || m.direct || m.addressed || !admitted(this.p, { ...m, addressed: true })) return;
-            if (!this.state.blocked(m)) this.state.record(m);
+            if (this.state.blocked(m)) return;
+            if (this.ledger) void this.ledger.fileObserved(this.ledgerKey(m), this.claimId(m), ledgerize(m))
+              .then((filed) => filed && this.state.record(m));
+            else this.state.record(m);
           }
         : undefined;
       await this.io.listen(this.receive, scope, observe);
@@ -330,6 +520,7 @@ export class Gateway {
       halt();
       this.queue = [];
       await this.idle();
+      if (this.ledger) await this.ledger.close().catch(() => {});
       this.state.close();
       this.pairing?.close();
     }

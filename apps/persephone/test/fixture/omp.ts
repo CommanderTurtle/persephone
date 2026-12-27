@@ -1,7 +1,30 @@
 import { createInterface } from "node:readline";
 import { join } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 const send = (o: object) => console.log(JSON.stringify(o));
-const mode = process.argv[2];
+const mode = process.env.FIXTURE_MODE ?? process.argv[2];
+// The gateway child gets a fixed environment allowlist; TMPDIR is on it, so the replay evidence
+// lands beside the temp root the driver that spawned us chose.
+const spawnLog = process.env.TMPDIR ? join(process.env.TMPDIR, "spawns.log") : undefined;
+let answer: string | undefined;
+
+// A replay turn leaves the same evidence real OMP does: one JSONL under --session-dir carrying the
+// user prompt (with the gateway marker), then the assistant answer, appended across turns of one
+// session id. That file is exactly what the durable ledger's recovery probe reads.
+function transcriptFile(): string {
+  const argv = process.argv;
+  const dir = argv[argv.indexOf("--session-dir") + 1];
+  const id = argv[argv.indexOf("--session-id") + 1];
+  if (!dir || !id) throw new Error("replay needs --session-dir and --session-id");
+  mkdirSync(dir, { recursive: true });
+  const existing = readdirSync(dir).find((name) => name.endsWith(`_${id}.jsonl`));
+  return join(dir, existing ?? `${Date.now()}_${id}.jsonl`);
+}
+const record = (role: string, text: string) =>
+  appendFileSync(
+    transcriptFile(),
+    JSON.stringify({ type: "message", message: { role, content: [{ type: "text", text }] } }) + "\n",
+  );
 if (mode === "stall") await Bun.sleep(1000000);
 if (process.env.PERSEPHONE_TEST_SECRET) process.exit(3);
 send({
@@ -56,6 +79,23 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (type === "prompt") {
     if (!message.startsWith("Incoming chat (JSON): ") || message.includes("@")) process.exit(1);
     ok();
+    if (mode === "replay") {
+      const text = String(JSON.parse(message.slice("Incoming chat (JSON): ".length)).text);
+      record("user", text);
+      if (spawnLog) appendFileSync(spawnLog, "spawn\n");
+      const tag = /\[gw:([^\]]+)\]/.exec(text)?.[1] ?? "untagged";
+      answer = "answer " + tag;
+      await Bun.sleep(400); // the transcript is written before the frame, like a finished model turn
+      record("assistant", answer);
+      if (spawnLog) appendFileSync(spawnLog, "answered " + tag + "\n");
+      // A driver that crashes here finds the answer in the transcript and never re-bills. The
+      // environment the gateway passes to a turn is a fixed allowlist, so the crash switch is a file
+      // beside the spawn log, not an env var.
+      if (spawnLog && existsSync(spawnLog + ".stall")) await Bun.sleep(100000);
+      send({ type: "prompt_result", id, status: "completed", agentInvoked: true, sessionSettled: false });
+      send({ type: "session_settled" });
+      continue;
+    }
     if (mode === "retry") {
       if (!message.includes('"text":"active"')) process.exit(6);
       send({ type: "prompt_result", id, status: "completed", agentInvoked: true, sessionSettled: true });
@@ -84,7 +124,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       });
       send({ type: "session_settled" });
     }
-  } else if (type === "get_last_assistant_text") ok({ text: "Only the final response" });
+  } else if (type === "get_last_assistant_text") ok({ text: answer ?? "Only the final response" });
   else if (type === "get_session_stats")
     ok({ sessionId: "never-send", sessionFile: "private", totalMessages: 8,
       userMessages: 3, assistantMessages: 4, toolCalls: 1,

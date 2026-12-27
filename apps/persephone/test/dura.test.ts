@@ -53,11 +53,11 @@ test("intake claims once; reopen neither re-runs the model nor refiles the messa
   const turns: string[] = [];
   const delivered: string[] = [];
   const runners: LedgerRunners = {
-    async turn(m) {
+    async turn(m, _external) {
       turns.push(m.text);
       return { text: "pong " + m.id };
     },
-    async deliver(_m, text) {
+    async deliver(_m, text, _media, _external) {
       delivered.push(text);
     },
   };
@@ -95,7 +95,7 @@ test("a second channel run waits on the first until it settles", async () => {
   const startedOnce = Promise.withResolvers<void>();
   const gate = Promise.withResolvers<void>();
   const runners: LedgerRunners = {
-    async turn(m) {
+    async turn(m, _external) {
       order.push(m.id);
       startedOnce.resolve();
       if (m.id === "s1") await gate.promise; // parked inside the turn until the test releases it
