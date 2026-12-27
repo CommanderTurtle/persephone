@@ -23,10 +23,12 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { createRegistry, defineDoc, defineExtension, defineTask, Harness } from "@earendil-works/pi-durable";
-import type { ConversationId, EntryId, Task, TaskId, Tx } from "@earendil-works/pi-durable";
+import type { ConversationId, Cursor, EntryId, Task, TaskId, Tx } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { Archive } from "./archive.ts";
+import type { State } from "./state.ts";
 import type { Media, Message } from "./platform.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -72,6 +74,9 @@ type RunCheckpoint =
 
 /** Per-channel ledger state: redelivery claims, the run chain, and the OMP session id in use. */
 type ChannelLedger = { claimed: Record<string, string>; last?: number; session?: string };
+
+/** One archive line derived from committed entries, in the exact tuple `state.file` accepts. */
+export type ArchiveRow = { room: string; id: string; at: number; author: string; body: string };
 
 const Channel = defineDoc<ChannelLedger>({
   kind: "gw.channel",
@@ -338,8 +343,11 @@ export class Ledger {
     ));
   }
 
-  /** File an unaddressed or historic message: claimed and entered, but no run follows. */
-  async fileObserved(key: string, externalId: string, message: LedgerMessage): Promise<boolean> {
+  /**
+   * File an unaddressed or historic message: claimed and entered, but no run follows. `at` carries
+   * the authoring time from a history row so the projected archive timestamps like the old writer.
+   */
+  async fileObserved(key: string, externalId: string, message: LedgerMessage, at?: number): Promise<boolean> {
     const conversation = await this.harness.conversation(this.root, context);
     return (await conversation!.commit(
       async (tx) => {
@@ -348,7 +356,7 @@ export class Ledger {
         if (channel.claimed[externalId]) return false;
         await tx.appendEntry(conversationId, {
           kind: "gw.inbound",
-          data: { externalId, at: Date.now(), message } satisfies InboundData,
+          data: { externalId, at: at ?? Date.now(), message } satisfies InboundData,
         });
         channel.claimed[externalId] = "f";
         return true;
@@ -374,6 +382,70 @@ export class Ledger {
     const channel = await this.harness.conversation(conversationId, context);
     const page = await channel!.entries({ order: "ascending" }, 1000, undefined, context);
     return page.items.map((entry) => ({ kind: entry.kind, data: entry.data }));
+  }
+
+  /** One archive line derivable from a ledger entry: the tuple `state.file` claims and writes. */
+  async rows(horizon = 0): Promise<ArchiveRow[]> {
+    const out: ArchiveRow[] = [];
+    for (const conversationId of await this.roomIndex()) {
+      const conversation = await this.harness.conversation(conversationId, context);
+      const asked = new Map<string, { room: string; id: string }>();
+      let cursor: Cursor | undefined;
+      for (;;) {
+        const page = await conversation!.entries({ order: "ascending" }, 1000, cursor, context);
+        for (const entry of page.items) {
+          if (entry.kind === "gw.inbound") {
+            const data = entry.data as InboundData;
+            const where = data.message.thread ?? data.message.room;
+            const id = Archive.test(data.message.id) ? data.message.id : data.externalId;
+            asked.set(data.externalId, { room: where, id });
+            if (data.at >= horizon)
+              out.push({
+                room: where,
+                id,
+                at: data.at,
+                author: data.message.author ?? data.message.sender,
+                body: data.message.text,
+              });
+          } else if (entry.kind === "gw.outbound") {
+            const data = entry.data as OutboundData;
+            const askedFor = asked.get(data.externalId);
+            if (askedFor && data.at >= horizon && data.answer.trim())
+              out.push({ room: askedFor.room, id: "a" + askedFor.id, at: data.at, author: "assistant", body: data.answer });
+          }
+        }
+        cursor = page.next;
+        if (cursor === undefined) break;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Bring the dated Markdown up to what the ledger has committed: every entry the archive has not
+   * claimed yet lands through `state.file` — claim first, exactly as a live turn files it — so a
+   * half-filled archive is only filled, never doubled. While intake dual-writes, a run of this
+   * after `ready()` finds nothing to write; when that holds across restarts, the entries are the
+   * source and the `logs` claim table can retire.
+   */
+  async project(state: State): Promise<{ written: number; present: number }> {
+    if (!state.log || !state.ttl) return { written: 0, present: 0 };
+    let written = 0;
+    let present = 0;
+    for (const row of await this.rows(Date.now() - state.ttl))
+      if (state.file(row.room, row.id, row.at, row.author, row.body)) written++;
+      else present++;
+    return { written, present };
+  }
+
+  /** Every channel conversation the ledger has ever created. */
+  private async roomIndex(): Promise<ConversationId[]> {
+    const conversation = await this.harness.conversation(this.root, context);
+    const rooms = await conversation!.commit(
+      async (tx) => ({ ...((await tx.doc(Rooms, this.root)).rooms) }),
+      context,
+    );
+    return [...new Set(Object.values(rooms))];
   }
 
   /** The channel conversation for a key, undefined while the key has never been seen. */

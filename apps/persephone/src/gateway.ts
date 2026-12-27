@@ -471,7 +471,16 @@ export class Gateway {
             ? (await this.ledger.fileObserved(
                 "history:" + digest(room),
                 externalId(digest(undefined, room, undefined), row.id, row.sender ?? ""),
-                { id: row.id, room, sender: row.sender ?? "", text: row.body, direct: false, addressed: false },
+                {
+                  id: row.id,
+                  room,
+                  sender: row.sender ?? "",
+                  text: row.body,
+                  direct: false,
+                  addressed: false,
+                  ...(row.author === undefined ? {} : { author: row.author }),
+                },
+                at,
               )) && this.state.file(room, row.id, at, row.author, row.body)
             : this.state.file(room, row.id, at, row.author, row.body);
           if (at > horizon && claim) fresh++;
@@ -498,8 +507,12 @@ export class Gateway {
     try {
       scope.throwIfAborted();
       if (this.ledger) {
-        // Durable startup order: unfinished turns commit first, then the backlog catches up.
+        // Durable startup order: unfinished turns commit first, the archive projection fills what
+        // a gap or a crash left unfiled, then the connector backlog catches up.
         await this.ledger.ready();
+        const projected = await this.ledger.project(this.state);
+        if (projected.written)
+          console.error("Archive caught up " + projected.written + " entries from the ledger");
       }
       await this.catchUp(scope);
       const observe = this.p.kind === "discord-public" && this.p.discord.messageContent && this.state.log

@@ -2980,6 +2980,29 @@ the ledger (text delivery repeats; image publication does not), and `--no-sessio
 keep at-least-once turns because there is no session file to probe — the marker still prevents
 double-claims in the ledger.
 
+**Implemented (2026-12-27):** intake, chained run tasks, the marker probe and the archive
+projection are live under `serve` (`gw.sqlite` beside each profile's `state.sqlite`); startup
+order is `ready()` → projection catch-up → connector backlog. Recovery is proven by a three-run
+crash replay (`apps/persephone/test/replay.test.ts`) over the real RPC transport with a
+protocol-faithful fake OMP: the answer written to the session JSONL but never committed is
+recovered without a new model call, and an idle replay files nothing twice. The `seen` and `logs`
+claims stay dual-written until an operational window shows the projection writing nothing new on
+restart, which is the byte-stability bar this decision set for retiring them.
+
+**RoboOMP and Discussions (assessed with the port).** The GitHub-agent task graphs this decision
+anticipates — one task per PR or issue, child tasks per step, `waiting`/`sleeping`/signals for CI
+and human approval — have no in-process flow to convert yet: `runRobo` only plans, validates and
+supervises a Docker Compose stack (`up --abort-on-container-exit`, `down` on stop), and the PR/issue
+steps live inside the roboomp image, which owns its own restart semantics; a durable twin there
+would be a second supervisor, not a ledger. The Discussions bot needs no conversion either — its
+polling transport replays its own backlog on every restart, which is precisely the case
+claim-before-commit intake makes a no-op, so it is durable through the gateway unchanged. When an
+in-process multi-step flow does arrive (a CI watch, an approval gate), it is written as a task
+graph against the same `dura.ts` seam, modelled on durable's `12-recovery`, `23-child-tasks` and
+`40-tool-waits-for-webhook` examples, not on a new store. `apps/web` and `collab-client` stay
+frozen: durable views with gap-fill (`watch(window)`) or Tern/collab links come later, and no new
+renderer is written while the ledger finds its operational feet.
+
 
 ## Workspace messaging sessions
 
