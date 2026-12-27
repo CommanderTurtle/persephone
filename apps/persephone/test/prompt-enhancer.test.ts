@@ -180,6 +180,16 @@ describe("API workflow prompt helpers and URL guard", () => {
     expect((applied?.graph["2"] as { inputs: { text: string } }).inputs.text).toBe("a luminous whale");
   });
 
+  test("skips negative prompts wrapped through ConditioningZeroOut chains", () => {
+    const graph = {
+      "1": { class_type: "CLIPTextEncode", inputs: { text: "ugly", clip: ["10", 0] } },
+      "2": { class_type: "CLIPTextEncode", inputs: { text: "mountain sunrise", clip: ["10", 0] } },
+      "3": { class_type: "ConditioningZeroOut", inputs: { conditioning: ["1", 0] } },
+      "4": { class_type: "KSampler", inputs: { positive: ["3", 0], negative: ["1", 0] } },
+    };
+    expect(extractApiWorkflowPrompt(graph)).toEqual({ nodeId: "2", prompt: "mountain sunrise" });
+  });
+
   test("accepts only HTTPS Discord CDN hosts without credentials", () => {
     expect(validateDiscordCdnUrl("https://cdn.discordapp.com/attachments/1/2/w.json")).toBe(true);
     expect(validateDiscordCdnUrl("https://media.discordapp.net/attachments/1/2/w.json")).toBe(true);
