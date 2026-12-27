@@ -46,6 +46,7 @@ const SEARCH_TIMEOUT_MS = 20_000;
 const WEATHER_TIMEOUT_MS = 15_000;
 const WORKFLOW_FETCH_TIMEOUT_MS = 15_000;
 const MAX_WORKFLOW_BYTES = 524_288;
+const MAX_IMAGE_BYTES = 40 * 1024 * 1024;
 const COMFY_TIMEOUT_MS = 900_000;
 const DEFAULT_USER_AGENT = "Mozilla/5.0 (compatible; PersephonePublicCommands/1.0)";
 
@@ -100,6 +101,7 @@ export interface ModelInfo {
   modelId: string;
   displayName: string;
   baseUrl: string;
+  apiKeyEnvName?: string;
   contextWindow?: number;
   maxTokens?: number;
   reasoning: boolean;
@@ -263,6 +265,8 @@ export function parseModelsYaml(rawText: string): ModelInfo[] {
   for (const [provider, providerDef] of Object.entries(providers)) {
     if (!providerDef || typeof providerDef !== "object") continue;
     const baseUrl = typeof providerDef.baseUrl === "string" ? providerDef.baseUrl.replace(/\/+$/, "") : "";
+    const apiKeyEnvName =
+      typeof providerDef.apiKey === "string" && providerDef.apiKey.trim() ? providerDef.apiKey.trim() : undefined;
     const models = Array.isArray(providerDef.models) ? providerDef.models : [];
     for (const entry of models) {
       if (!entry || typeof entry !== "object") continue;
@@ -284,6 +288,7 @@ export function parseModelsYaml(rawText: string): ModelInfo[] {
         modelId,
         displayName: typeof modelObj.name === "string" && modelObj.name.trim() ? modelObj.name.trim() : modelId,
         baseUrl,
+        ...(apiKeyEnvName ? { apiKeyEnvName } : {}),
         ...(contextWindow !== undefined ? { contextWindow } : {}),
         ...(maxTokens !== undefined ? { maxTokens } : {}),
         reasoning: Boolean(modelObj.reasoning),
@@ -582,6 +587,35 @@ async function readCappedResponseText(res: Response, maxBytes: number): Promise<
   return new TextDecoder("utf-8", { fatal: false }).decode(merged);
 }
 
+async function readCappedResponseBytes(res: Response, maxBytes: number): Promise<Uint8Array> {
+  if (!res.body) {
+    const bytes = new TextEncoder().encode(await res.text());
+    if (bytes.byteLength > maxBytes) throw new Error(`file exceeds ${maxBytes} bytes`);
+    return bytes;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      total += value.byteLength;
+      if (total > maxBytes) throw new Error(`file exceeds ${maxBytes} bytes`);
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
 function parseEnhanceMode(raw: string | null, fallback: EnhanceMode): EnhanceMode {
   if (raw === "auto" || raw === "review" || raw === "off") return raw;
   return fallback;
@@ -677,7 +711,9 @@ async function fetchLoraNamesCached(
 function resolveLlmEndpoint(profile: Public, deps: PublicCommandDeps): LlmEndpoint | null {
   const info = resolveModelInfo(profile.model ?? "", deps.loadModels());
   if (!info?.baseUrl) return null;
-  const apiKey = process.env.LOCAL_LLM_API_KEY?.trim();
+  const apiKey =
+    (info.apiKeyEnvName ? process.env[info.apiKeyEnvName]?.trim() : undefined) ||
+    process.env.LOCAL_LLM_API_KEY?.trim();
   return {
     baseUrl: info.baseUrl,
     modelId: info.modelId,
@@ -1049,9 +1085,13 @@ async function executeUpscale(ctx: PublicCommandContext): Promise<void> {
   if (describe) form.append("describe", describe);
   if (wishId) {
     form.append("wish_id", wishId);
-  } else if (file) {
+    } else if (file) {
     if (!file.url) {
       await ctx.reply("The attached image is missing a download URL.");
+      return;
+    }
+    if (!validateDiscordCdnUrl(file.url)) {
+      await ctx.reply("Upscale only supports HTTPS Discord attachment URLs.");
       return;
     }
     try {
@@ -1062,7 +1102,8 @@ async function executeUpscale(ctx: PublicCommandContext): Promise<void> {
         await ctx.reply(`Could not download attached image (HTTP ${downloadRes.status}).`);
         return;
       }
-      form.append("file", new Blob([await downloadRes.arrayBuffer()]), file.name ?? "upload.png");
+      const bytes = await readCappedResponseBytes(downloadRes, MAX_IMAGE_BYTES);
+      form.append("file", new Blob([bytes.buffer as ArrayBuffer]), file.name ?? "upload.png");
     } catch (err) {
       await ctx.reply(`Could not download attached image: ${formatErrorBrief(err)}.`);
       return;
@@ -1761,7 +1802,12 @@ export function createPublicCommandsRuntime(
       allowedMentions: { parse: [] },
     });
 
-    const result = await runTargetGeneration(review.target, chosenPrompt, services, signal, deps);
+    let result: GenerationRunResult;
+    try {
+      result = await runTargetGeneration(review.target, chosenPrompt, services, signal, deps);
+    } catch (err) {
+      result = { ok: false, error: formatErrorBrief(err) };
+    }
     if (result.ok) {
       review.status = "done";
       deps.reviewStore.delete(review.id);
@@ -1863,7 +1909,7 @@ export function createPublicCommandsRuntime(
         components: [],
         allowedMentions: { parse: [] },
       });
-      const enhanced = await runEnhance(review.originalPrompt, profile, signal, deps);
+      const enhanced = await runEnhanceWish(review.originalPrompt, profile, services, signal, deps);
       const note = enhanced.ok
         ? `Re-enhanced in ${(enhanced.latencyMs / 1000).toFixed(1)}s.`
         : `Re-enhance failed (${enhanced.error}). Keeping previous prompt.`;

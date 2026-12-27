@@ -121,6 +121,8 @@ describe("telemetry lifecycle", () => {
     expect(snapshot.totals.failed).toBe(1);
     expect(snapshot.active).toBe(0);
     expect(snapshot.recent[0]?.status).toBe("failed");
+    expect(snapshot.recent[0]).not.toHaveProperty("sender");
+    expect(snapshot.recent[0]).not.toHaveProperty("room");
     expect(snapshot.recent[0]?.detail).toBe("Interrupted by restart");
     expect(snapshot.phase).toBe("starting");
   });

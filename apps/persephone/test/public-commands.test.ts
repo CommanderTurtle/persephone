@@ -132,6 +132,9 @@ describe("public slash command execution", () => {
         ),
     });
 
+    expect(parseModelsYaml("providers:\n  local:\n    baseUrl: http://127.0.0.1:8081/v1\n    apiKey: MY_KEY\n    models:\n      - id: TestModel\n")).toMatchObject([
+      { provider: "local", modelId: "TestModel", apiKeyEnvName: "MY_KEY" },
+    ]);
     const helpCall = fakeSlashInteraction("commands");
     await runtime.handle(helpCall.interaction, async () => true, new AbortController().signal);
     const helpText = helpCall.replies.find((r) => r.kind === "edit")?.content ?? "";

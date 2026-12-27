@@ -217,13 +217,16 @@ function carryForward(prior: TelemetrySnapshot, profileId: string, now: number) 
   if (prior.profile.id !== profileId) return { totals: emptyTotals(), recent: [] as TelemetryRequest[] };
   const totals = { ...prior.totals };
   const recent = prior.recent.map((request) => ({ ...request }));
+  let activeSeen = 0;
   for (const request of recent) {
     if (request.status !== "active") continue;
+    activeSeen += 1;
     request.status = "failed";
     request.detail = "Interrupted by restart";
     request.durationMs = Math.max(0, now - request.at);
     totals.failed += 1;
   }
+  totals.failed += Math.max(0, prior.active - activeSeen);
   return { totals, recent };
 }
 
@@ -310,15 +313,18 @@ export function beginRequest(input: BeginRequestInput): RequestHandle {
   const current = state;
   if (!current) return NOOP_HANDLE;
   const now = Date.now();
+  const sender = input.sender ? sanitizeText(input.sender, MAX_SENDER) : "";
+  const room = input.room ? sanitizeText(input.room, 32) : "";
+  const summary = input.summary ? sanitizeText(input.summary, MAX_SUMMARY) : "";
   const record: TelemetryRequest = {
     id: randomUUID(),
     at: now,
     source: input.source,
     label: sanitizeText(input.label, 60) || "request",
     status: "active",
-    ...(input.sender ? { sender: sanitizeText(input.sender, MAX_SENDER) } : {}),
-    ...(input.room ? { room: sanitizeText(input.room, 32) } : {}),
-    ...(input.summary ? { summary: sanitizeText(input.summary, MAX_SUMMARY) } : {}),
+    ...(sender ? { sender } : {}),
+    ...(room ? { room } : {}),
+    ...(summary ? { summary } : {}),
   };
   current.snapshot.recent.unshift(record);
   if (current.snapshot.recent.length > MAX_RECENT) current.snapshot.recent.length = MAX_RECENT;
@@ -334,7 +340,10 @@ export function beginRequest(input: BeginRequestInput): RequestHandle {
       if (saved && saved.status === "active") {
         saved.status = status;
         saved.durationMs = Math.max(0, finishedAt - saved.at);
-        if (detail) saved.detail = sanitizeText(detail, MAX_DETAIL);
+        if (detail) {
+          const cleanDetail = sanitizeText(detail, MAX_DETAIL);
+          if (cleanDetail) saved.detail = cleanDetail;
+        }
       }
       current.snapshot.totals[TOTAL_FIELDS[status]] += 1;
       current.active.delete(record.id);

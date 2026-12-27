@@ -342,21 +342,66 @@ function getClipTextPrompt(
   return { nodeId, prompt: text };
 }
 
+function nodeInputs(graph: Record<string, unknown>, nodeId: string): Record<string, unknown> | null {
+  const rawNode = graph[nodeId];
+  if (!rawNode || typeof rawNode !== "object" || Array.isArray(rawNode)) return null;
+  const inputs = (rawNode as Record<string, unknown>).inputs;
+  if (!inputs || typeof inputs !== "object" || Array.isArray(inputs)) return null;
+  return inputs as Record<string, unknown>;
+}
+
+function resolveChainTarget(
+  graph: Record<string, unknown>,
+  startId: string,
+): { nodeId: string; prompt: string } | null {
+  const visited = new Set<string>();
+  let current = startId;
+  while (!visited.has(current)) {
+    visited.add(current);
+    const target = getClipTextPrompt(graph, current);
+    if (target) return target;
+    const inputs = nodeInputs(graph, current);
+    if (!inputs) return null;
+    const next = Object.values(inputs).find(isNodeLink);
+    if (!next) return null;
+    current = String(next[0]);
+  }
+  return null;
+}
+
 export function extractApiWorkflowPrompt(graph: Record<string, unknown>): { nodeId: string; prompt: string } | null {
   const negativeNodeIds = new Set<string>();
+  for (const rawNode of Object.values(graph)) {
+    if (!rawNode || typeof rawNode !== "object" || Array.isArray(rawNode)) continue;
+    const inputs = (rawNode as Record<string, unknown>).inputs;
+    if (!inputs || typeof inputs !== "object" || Array.isArray(inputs)) continue;
+    const negative = (inputs as Record<string, unknown>).negative;
+    if (isNodeLink(negative)) {
+      negativeNodeIds.add(String(negative[0]));
+    }
+  }
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [nodeId, rawNode] of Object.entries(graph)) {
+      if (negativeNodeIds.has(nodeId) || !rawNode || typeof rawNode !== "object" || Array.isArray(rawNode)) continue;
+      const inputs = (rawNode as Record<string, unknown>).inputs;
+      if (!inputs || typeof inputs !== "object" || Array.isArray(inputs)) continue;
+      if (Object.values(inputs as Record<string, unknown>).some((v) => isNodeLink(v) && negativeNodeIds.has(String(v[0])))) {
+        negativeNodeIds.add(nodeId);
+        grew = true;
+      }
+    }
+  }
 
   for (const rawNode of Object.values(graph)) {
     if (!rawNode || typeof rawNode !== "object" || Array.isArray(rawNode)) continue;
     const inputs = (rawNode as Record<string, unknown>).inputs;
     if (!inputs || typeof inputs !== "object" || Array.isArray(inputs)) continue;
-    const inputsObj = inputs as Record<string, unknown>;
-
-    if (isNodeLink(inputsObj.negative)) {
-      negativeNodeIds.add(String(inputsObj.negative[0]));
-    }
-    if (isNodeLink(inputsObj.positive)) {
-      const target = getClipTextPrompt(graph, String(inputsObj.positive[0]));
-      if (target) return target;
+    const positive = (inputs as Record<string, unknown>).positive;
+    if (isNodeLink(positive)) {
+      const target = resolveChainTarget(graph, String(positive[0]));
+      if (target && !negativeNodeIds.has(target.nodeId)) return target;
     }
   }
 
