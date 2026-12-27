@@ -32,3 +32,6 @@ __pycache__/
 
 # Local planning exports, never committed.
 prompt-exports/
+
+# Replay driver sidecar: the fake OMP evidence log during apps/persephone/test/replay.test.ts
+apps/persephone/test/fixture/.replay-spawns.log*
