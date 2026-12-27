@@ -16,8 +16,9 @@ import type { Message, Transport } from "../src/platform.ts";
 // resume recovers without re-billing, and an idle redelivery lands nothing twice.
 
 const root = mkdtempSync(join(tmpdir(), "gw-replay-"));
-process.env.TMPDIR = root; // the only channel to the allowlisted child environment
-const spawnLog = join(root, "spawns.log");
+// The child environment is a fixed allowlist, so evidence lands in a sidecar the fixture itself
+// can name — never by mutating TMPDIR, which every other suite in the process shares.
+const spawnLog = join(import.meta.dir, "fixture", ".replay-spawns.log");
 writeFileSync(spawnLog, "");
 const profile = config.parse({
   profiles: [{
@@ -115,4 +116,6 @@ test("three-run crash replay recovers the answer window and re-bills nothing", a
   await ledger3.close();
   c.state.close();
   rmSync(root, { recursive: true, force: true });
+  rmSync(spawnLog, { force: true });
+  rmSync(spawnLog + ".stall", { force: true });
 }, 120000);

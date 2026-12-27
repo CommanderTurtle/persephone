@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { appendFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 const send = (o: object) => console.log(JSON.stringify(o));
 const mode = process.env.FIXTURE_MODE ?? process.argv[2];
-// The gateway child gets a fixed environment allowlist; TMPDIR is on it, so the replay evidence
-// lands beside the temp root the driver that spawned us chose.
-const spawnLog = process.env.TMPDIR ? join(process.env.TMPDIR, "spawns.log") : undefined;
+// The gateway child gets a fixed environment allowlist with no test wiring in it, so the replay
+// evidence rides a sidecar beside this fixture file. Only the replay driver reads it.
+const spawnLog = mode === "replay" ? join(import.meta.dirname, ".replay-spawns.log") : undefined;
 let answer: string | undefined;
 
 // A replay turn leaves the same evidence real OMP does: one JSONL under --session-dir carrying the
