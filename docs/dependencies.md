@@ -12,6 +12,30 @@ maintained.
 
 ### Bundled runtime
 
+#### @earendil-works/chord 1.12.0
+
+```
+Copyright (c) 2026 Earendil Inc.
+```
+
+Source: <https://github.com/earendil-works/pi/tree/v1.12.0/packages/chord>
+
+#### @earendil-works/pi-ai 1.12.0
+
+```
+Copyright (c) 2026 Earendil Inc.
+```
+
+Source: <https://github.com/earendil-works/pi/tree/v1.12.0/packages/ai>
+
+#### @earendil-works/pi-durable 1.12.0
+
+```
+Copyright (c) 2026 Earendil Inc.
+```
+
+Source: <https://github.com/earendil-works/pi/tree/v1.12.0/packages/durable>
+
 #### @oh-my-pi/pi-wire 19.4.6
 
 ```

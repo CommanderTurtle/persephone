@@ -2939,6 +2939,48 @@ keeps only ids, mutes, receipts and counters, so it stays bounded by retention e
 directory. All three tools filter expired blocks before returning text. The paging cursor tracks
 Discord's raw page even when bots and non-text posts are omitted. Reply backfill is prompt-only.
 
+## ADR-053 — The durable gateway ledger on Pi Durable, OMP kept as the brain
+
+**Status:** Accepted
+
+**Date:** 2026-12-27
+
+**Context:** Message admission (`state.ts` claimed ids), the channel archive (`archive.ts` and its
+claimed `logs` rows) and the per-turn OMP session under `sessions/` are three stores with separate
+claim rules and separate crash semantics; keeping them consistent is maintenance the project does
+not want to pay twice. Pi Durable (MIT, Earendil) ships exactly that construct — conversations,
+documents and checkpointed tasks on one commit line — and its banner API is Experimental, pinned to
+1.12.0. The alternative, letting durable run the agent, would replace OMP's workstation loop
+(LSP-wired writes, hashline, subagents, skills, RPC v2 host tools) with pi's, which the same
+project refuses to maintain twice; the OMP-over-durable probe (session report `Report-v2.md` §4)
+proved the split: durable keeps the channel ledger, OMP answers every turn.
+
+**Decision:** `apps/persephone/src/dura.ts` is the only module that imports
+`@earendil-works/pi-durable` / `chord` / `pi-ai`, pinned exactly. One SQLite ledger (`gw.sqlite`,
+`openNodeSqliteStorage`) lives beside `state.sqlite` under the profile's private state directory,
+one writer per store — which matches the single-process `serve` model already in place. One channel
+conversation per room/thread key; admission is claim-before-commit: one commit checks
+`claimed[externalId]`, appends `gw.inbound` (attachment `{name, sha256}` in its data when present),
+creates the chained `gw.omp-run` task and writes the claim, so a redelivered message is a no-op
+with no task. A run task checkpoints `phase:"send"` before touching OMP, embeds `[gw:<externalId>]`
+in the prompt, recovers a committed turn by scanning the OMP session JSONL inside one turn window
+(closing at the next user message), commits `gw.outbound` plus `:answered`, and only then delivers;
+a crash between answer and commit never re-bills the model, and a crash after it re-delivers the
+committed text. Per-channel order is task chaining (each run waits on its channel's previous run);
+a driver calls `resume()` then `waitForIdle()` before transports listen. During migration `state.ts`
+keeps its tables as a dual write; the claims and `logs` tables retire only once the ledger proves
+byte-stable catch-up. OMP's own session files, collaboration and Tern are untouched, and the web
+half stays frozen (later: durable views or Tern/collab links, not a new renderer).
+
+**Consequences:** Three drift-prone stores collapse into one ledger with replay-safe intake,
+crash-resumable turns, and GitHub-style workflows expressible as task graphs with waits and
+signals. The connector is bound to a pinned Experimental API whose only seam is `dura.ts`, and the
+process is bound to one ledger writer, which `serve` already is. Media publication stays outside
+the ledger (text delivery repeats; image publication does not), and `--no-session` public profiles
+keep at-least-once turns because there is no session file to probe — the marker still prevents
+double-claims in the ledger.
+
+
 ## Workspace messaging sessions
 
 The operator may choose OMP's cwd-scoped store instead of the connector's private store.
