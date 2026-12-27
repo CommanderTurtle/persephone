@@ -14,6 +14,7 @@ import { parseProfiles, readSettings } from "./settings.ts";
 import { secret, type Profile } from "./config.ts";
 import { Gateway, split } from "./gateway.ts";
 import { checkOmp } from "./launch.ts";
+import { resolvedCommandNames } from "./platforms/public-commands.ts";
 import { planRobo, runRobo, setupRobo } from "./robo.ts";
 import { check, checkWorkers, review, transport } from "./setup.ts";
 import { State } from "./state.ts";
@@ -118,13 +119,20 @@ export function explain(p: Profile, root: string) {
           animatedDrawings: p.drawings && !!Bun.which("avifenc"),
           computer: p.computer ? { ...p.computer, sharedScreenshots: true } : false,
           controllers: p.mcp ? { servers: p.mcp.only, builtinTools: p.mcp.tools } : false,
+          slashCommands: p.slashCommands ? resolvedCommandNames(p.slashCommands) : [],
           rateWindow: p.limit ?? false,
         }),
 
   };
 }
 
-async function serve(selected: Profile[], root: string, omp: string, apps: AppHandle[] = []) {
+async function serve(
+  selected: Profile[],
+  root: string,
+  omp: string,
+  apps: AppHandle[] = [],
+  telemetryDir?: string,
+) {
   const stop = new AbortController();
   const halt = () => stop.abort();
   process.once("SIGINT", halt);
@@ -156,7 +164,7 @@ async function serve(selected: Profile[], root: string, omp: string, apps: AppHa
       const state = new State(root, p);
       const pairs =
         p.kind === "personal" && p.messaging && !p.messaging.allUsers ? new Pairing(root, p) : undefined;
-      const gateway = new Gateway(p, io, state, agent(omp, p, state, io), undefined, pairs, renderHeld);
+      const gateway = new Gateway(p, io, state, agent(omp, p, state, io), undefined, pairs, renderHeld, telemetryDir);
       await gateway.listen(stop.signal);
     } catch (e) {
       if (!stop.signal.aborted) {
@@ -314,13 +322,15 @@ export async function main(argv: string[]) {
   const settings = readSettings(raw);
   if (Object.hasOwn(settings, "app")) return runApp(settings, dirname(path), command, names);
   if (Object.hasOwn(settings, "services")) return runManifest(settings, path, command, names);
-  const { profiles, omp, root = join(homedir(), ".local/state/persephone") } = parseProfiles(settings);
+  const { profiles, omp, root = join(homedir(), ".local/state/persephone"), telemetryDir } = parseProfiles(settings);
   await run(
     profiles.map((profile) => ({ profile, file: path })),
     root,
     omp,
     command,
     names,
+    [],
+    telemetryDir,
   );
 }
 // A manifest names the services this machine serves and points at the file that defines each.
@@ -342,6 +352,7 @@ async function runManifest(settings: Record<string, unknown>, file: string, comm
   };
   let root = manifest.root;
   let omp = manifest.omp;
+  let telemetryDir: string | undefined;
   for (const service of manifest.services) {
     claim(service.name, service.name);
     if (!service.enabled) continue;
@@ -366,6 +377,13 @@ async function runManifest(settings: Record<string, unknown>, file: string, comm
         );
       root = parsed.root;
     }
+    if (parsed.telemetryDir) {
+      if (telemetryDir && telemetryDir !== parsed.telemetryDir)
+        throw new Error(
+          service.name + ": services served together need one telemetry directory",
+        );
+      telemetryDir = parsed.telemetryDir;
+    }
     // Compare declarations, never defaults: parseProfiles answers "omp" for a file that never
     // mentions the key, so a custom OMP beside a file that omits it would look like a conflict.
     if (Object.hasOwn(document, "omp")) {
@@ -380,7 +398,7 @@ async function runManifest(settings: Record<string, unknown>, file: string, comm
       sources.push({ profile, file: service.path });
     }
   }
-  await run(sources, root ?? join(homedir(), ".local/state/persephone"), omp, command, names, apps);
+  await run(sources, root ?? join(homedir(), ".local/state/persephone"), omp, command, names, apps, telemetryDir);
 }
 
 // Messaging profiles and Discord applications are services here: a name on the command line picks
@@ -392,6 +410,7 @@ async function run(
   command: string,
   names: string[],
   apps: AppHandle[] = [],
+  telemetryDir?: string,
 ) {
   const profiles = sources.map((s) => s.profile);
   const ids = new Set([...profiles.map((p) => p.id), ...apps.map((a) => a.name)]);
@@ -451,7 +470,7 @@ async function run(
   console.log(
     "Starting " + [...selected.map((p) => p.id), ...chosen.map((a) => a.name)].join(", ") + "; Ctrl+C to stop.",
   );
-  await serve(selected, root, omp, chosen);
+  await serve(selected, root, omp, chosen, telemetryDir);
 }
 
 if (import.meta.main) {

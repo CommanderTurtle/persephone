@@ -7,6 +7,16 @@ import { admitted, routed, conversation, needsGate, secret, type Agent } from ".
 import { classify } from "./gate.ts";
 import type { Message, Transport } from "./platform.ts";
 import type { State } from "./state.ts";
+import {
+  beginRequest,
+  configureTelemetry,
+  isTelemetryEnabled,
+  markStopping,
+  messageLabel,
+  messageSummary,
+  touchTelemetry,
+  type FinishedStatus,
+} from "./telemetry.ts";
 
 export function* split(text: string) {
   for (let i = 0; i < text.length; ) {
@@ -48,7 +58,10 @@ export class Gateway {
     // Whether another service on this machine currently holds the model this profile answers from.
     // Injected, because a connector that serves one box without a GPU handoff has no reason to ask.
     private renderHeld: () => boolean = () => false,
-  ) {}
+    telemetryDir?: string,
+  ) {
+    configureTelemetry({ id: p.id, kind: p.kind, model: p.model }, telemetryDir);
+  }
 
   private keys(m: Message) {
     if (this.p.kind === "discord-public") return [m.sender];
@@ -157,6 +170,15 @@ export class Gateway {
   }
 
   private async turn(m: Message, cancel: AbortSignal, steering: Steering) {
+    const request = beginRequest({
+      source: "message",
+      label: messageLabel(m.text),
+      sender: m.author,
+      room: m.thread ?? m.room,
+      summary: messageSummary(m.text),
+    });
+    let outcome: FinishedStatus = "failed";
+    let outcomeDetail: string | undefined;
     const deadline = AbortSignal.timeout(this.p.timeout * 1000);
     const signal = AbortSignal.any([deadline, cancel, this.stop.signal]);
     let prepared = false;
@@ -183,6 +205,7 @@ export class Gateway {
       if (this.p.kind === "discord-public" && this.p.renderBusy && this.renderHeld()) {
         this.queue = this.queue.filter((q) => q.sender !== m.sender);
         if (this.state.keep(m)) await this.note(m, this.p.renderBusy);
+        outcome = "deferred";
         return;
       }
       const personal = this.p.kind === "personal" ? this.p : undefined;
@@ -192,6 +215,7 @@ export class Gateway {
       if (decision === null) {
         // Keep a declined prompt out of a future restart's backlog, without saving its text.
         if (this.state.log) this.state.logged(m.thread ?? m.room, m.id, Date.now());
+        outcome = "declined";
         return m.respond ? this.note(m, "This request was declined.") : undefined;
       }
       const nudge = typeof decision !== "string" && !!personal;
@@ -208,6 +232,7 @@ export class Gateway {
           const notify = AbortSignal.any([this.stop.signal, AbortSignal.timeout(5000)]);
           if (this.io.react) await this.io.react(m, "🐢", notify).catch(() => {});
           else await this.note(m, "🐢 One at a time. Please wait before asking again.");
+          outcome = "rate_limited";
           return;
         }
         this.state.turn(m);
@@ -247,7 +272,10 @@ export class Gateway {
       const media = result.media;
       if (media && (media.cards.length || media.images.size)) await this.io.publish?.(m, media, delivery);
       ok = true;
+      outcome = "completed";
     } catch {
+      outcome = this.stop.signal.aborted || cancel.aborted ? "stopped" : "failed";
+      if (timedOut) outcomeDetail = "Timed out";
       if (this.stop.signal.aborted) return;
       if (m.respond)
         return this.note(m, cancel.aborted ? "Stopped." : timedOut ? "🐢 Timed out." : "Command failed.");
@@ -260,6 +288,7 @@ export class Gateway {
       if (this.io.react) await this.io.react(m, "🐢", notify);
       else await this.io.send(m, "🐢 Timed out. Please wait before asking again.", notify);
     } finally {
+      request.finish(outcome, outcomeDetail);
       deadline.removeEventListener("abort", expire);
       if (prepared && this.io.finish && !this.stop.signal.aborted)
         await this.io
@@ -304,6 +333,11 @@ export class Gateway {
     const scope = AbortSignal.any([signal, this.stop.signal]);
     const halt = () => this.stop.abort();
     signal.addEventListener("abort", halt, { once: true });
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    if (isTelemetryEnabled()) {
+      touchTelemetry();
+      heartbeat = setInterval(() => touchTelemetry(), 5000);
+    }
     const prune = setInterval(() => {
       try {
         this.state.prune();
@@ -325,11 +359,13 @@ export class Gateway {
 
       if (!signal.aborted) throw new Error("Unexpected connector stop");
     } finally {
+      if (heartbeat) clearInterval(heartbeat);
       clearInterval(prune);
       signal.removeEventListener("abort", halt);
       halt();
       this.queue = [];
       await this.idle();
+      markStopping();
       this.state.close();
       this.pairing?.close();
     }

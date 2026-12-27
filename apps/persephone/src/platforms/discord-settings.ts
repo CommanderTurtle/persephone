@@ -39,7 +39,9 @@ export const personalDiscord = z
     allowedRoles: z.array(snowflake).max(1000).optional(),
     dmRoleAuthGuild: snowflake.optional(),
     allowBots: z.enum(["none", "mentions", "all"]).optional(),
+    allowedBotIds: z.array(snowflake).max(100).optional(),
     botsRequireInlineMention: z.boolean().optional(),
+    includeAttachments: z.boolean().optional(),
     reactions: z.boolean().optional(),
     typingIndicator: z.boolean().optional(),
     historyBackfill: z.boolean().optional(),
@@ -123,7 +125,13 @@ export function discordSettings(
           dmRoleAuthGuild: typeof dmGuild === "number" ? String(z.int().positive().parse(dmGuild)) : dmGuild,
         }),
     allowBots: read("allow_bots", "none"),
+    ...(Object.hasOwn(fields, "allowed_bot_ids")
+      ? { allowedBotIds: csv(read("allowed_bot_ids", [])) }
+      : {}),
     botsRequireInlineMention: enabled("bots_require_inline_mention", true),
+    ...(Object.hasOwn(fields, "include_attachments")
+      ? { includeAttachments: enabled("include_attachments", false) }
+      : {}),
     reactions: enabled("reactions", true),
     typingIndicator: enabled("typing_indicator", true),
     historyBackfill: enabled("history_backfill", true),

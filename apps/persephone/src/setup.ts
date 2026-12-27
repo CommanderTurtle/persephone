@@ -5,6 +5,7 @@ import type { Secret, Transport } from "./platform.ts";
 import { bubblesFlags } from "./platforms/private-settings.ts";
 import { bluebubbles } from "./platforms/bluebubbles.ts";
 import { discord } from "./platforms/discord.ts";
+import { createPublicCommandsRuntime } from "./platforms/public-commands.ts";
 import { discussions } from "./platforms/discussions.ts";
 import { signal } from "./platforms/signal.ts";
 import { slack } from "./platforms/slack.ts";
@@ -13,7 +14,8 @@ import { checkRoboModels, planRobo, preparedRobo, type RoboPlan } from "./robo.t
 import { checkRoboKeys } from "./robo/compose.ts";
 
 export function transport(p: Agent, read: Secret): Transport {
-  if (p.kind === "discord-public") return discord(p.discord, read, false);
+  if (p.kind === "discord-public")
+    return discord(p.discord, read, false, undefined, p.slashCommands ? createPublicCommandsRuntime(p) : undefined);
   if (p.kind === "discussions") return discussions(p, read);
   if (p.transport.type === "discord") return discord(p.transport.options, read, p.direct);
   return { slack, signal, bluebubbles, teams }[p.transport.type](p.transport.options, read);

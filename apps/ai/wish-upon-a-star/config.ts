@@ -29,6 +29,14 @@ const spoken = {
 // affordance a step puts on a button is held to `buttonLabel`.
 const question = z.string().trim().min(1).max(300);
 const selector = z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/);
+const slashName = z.string().regex(/^[a-z0-9_-]{1,32}$/);
+const commandNames = z.strictObject({
+  wish: z.union([slashName, z.literal(false)]).default("wish"),
+  limits: slashName.default("limits"),
+  status: slashName.default("status"),
+  append: slashName.default("append"),
+  cancel: slashName.default("cancel"),
+});
 const value = z.union([z.string().max(4096), z.number(), z.boolean()]);
 type Chosen = z.output<typeof value>;
 const key = z.union([
@@ -86,11 +94,13 @@ const id = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
 const plain = z.strictObject({
   workflow: z.string().min(1),
   weekly: z.int().min(1).max(1000),
+  command: slashName.optional(),
+  description: z.string().trim().min(1).max(100).optional(),
   // Which categories mean "this tool": the ids from the top-level `categories` block this workflow
   // claims. A wish routed to a claimed id lands here. A name that matches no id simply never wins,
   // and an id two workflows both list goes to whichever was declared first — nothing is checked,
   // and there is no floor.
-  success: z.array(id).min(1),
+  success: z.array(id).default([]),
   // The prompt enhancer is one boolean per workflow, whatever its kind: a text2img graph usually
   // wants it, an upscale whose own question carries the description does not, and its first pass
   // then ends at the menu instead of asking for a resend. The instruction the enhancer runs on is
@@ -172,12 +182,21 @@ export const config = z
     // copy. Yaml-wide for the same reason `output` is: the graph decides what it writes, this
     // file says where to find it.
     pair: z.string().min(1).optional(),
-    supervisor: supervisorSchema,
+    commands: commandNames.default(() => ({
+      wish: "wish",
+      limits: "limits",
+      status: "status",
+      append: "append",
+      cancel: "cancel",
+    })),
+    supervisor: supervisorSchema.optional(),
+    deadline_seconds: z.int().min(1).max(3600).default(150),
     // The taxonomy, written once: as many categories as you like, each one a way somebody might
     // ask, and each a choice the router is offered. Twelve asks and six of them meaning "that
     // upscale" is the point. The workflow whose `success` group names the winning id gets the wish;
     // an id no workflow claims answers with nothing, and no wording about it is built in.
-    categories: z.array(z.strictObject({ id, criteria: z.string().trim().min(1).max(512) })).min(1),
+    // Omit when running without a JEV router; requests route deterministically by input type or explicit option.
+    categories: z.array(z.strictObject({ id, criteria: z.string().trim().min(1).max(512) })).default([]),
     workflows: z.record(id, route),
     // The whole instruction set behind the prompt enhancer, used exactly as written, for every
     // workflow that offers one — one key for the file, not one per graph, because the enhancer is a
@@ -206,6 +225,20 @@ export const config = z
     const bad = (field: string, message: string) => ctx.addIssue({ code: "custom", message, path: [field] });
     const routes = Object.values(c.workflows);
     if (!routes.length || routes.length > 32) bad("workflows", "Expected 1 to 32 workflows");
+    if (c.commands.wish === false && routes.some((r) => !r.command))
+      bad("commands", "Set command on every workflow when commands.wish is false");
+    const allCommandNames = [
+      ...(c.commands.wish ? [c.commands.wish] : []),
+      c.commands.limits,
+      c.commands.status,
+      c.commands.append,
+      c.commands.cancel,
+      ...routes.flatMap((r) => (r.command ? [r.command] : [])),
+    ];
+    if (new Set(allCommandNames).size !== allCommandNames.length)
+      bad("commands", "Command names must be unique");
+    if (c.categories.length > 0 && routes.some((r) => r.success.length === 0))
+      bad("workflows", "Each workflow needs at least one success category when categories are configured");
 
     if (!c.webp_plugin && c.pair) bad("pair", "pair names a second directory, so webp_plugin must be on");
     if (routes.some((route) => route.suggest) && !c.suggest_text)

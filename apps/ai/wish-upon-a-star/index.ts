@@ -59,9 +59,6 @@ const code = (t: Ticket) => t.id + "." + t.rev;
 // text2img. Nothing here knows what a graph does — an operator can wire any workflow they
 // like, so the only distinction the app can see is whether the graph wants an image in.
 const img2img = (route: Workflow) => route.fields.some((f) => f.from === "input");
-// The one thing a wisher types at, named once so the reminder that points at it can never drift away
-// from the command that actually carries it.
-const SLASH = "/wish";
 
 export function check(c: Settings, dir: string) {
   readAdapter(c.advisor, dir, c.token_env);
@@ -84,9 +81,18 @@ export function check(c: Settings, dir: string) {
 }
 
 export function wishCommand(c: Settings) {
-  const cmd = command("wish", "Wish upon a star").addStringOption((o) =>
+  const wishName = typeof c.commands.wish === "string" ? c.commands.wish : "wish";
+  const cmd = command(wishName, "Wish upon a star").addStringOption((o) =>
     o.setName("prompt").setDescription("Describe the image you want").setMaxLength(6000).setRequired(true),
   );
+  const names = Object.keys(c.workflows);
+  if (names.length > 1 && c.categories.length === 0)
+    cmd.addStringOption((o) =>
+      o
+        .setName("workflow")
+        .setDescription("Choose a specific workflow")
+        .addChoices(...names.slice(0, 25).map((name) => ({ name, value: name }))),
+    );
   if (Object.values(c.workflows).some(img2img))
     cmd
       .addAttachmentOption((o) => o.setName("image").setDescription("Upload an image for this wish"))
@@ -99,12 +105,40 @@ export function wishCommand(c: Settings) {
   return cmd;
 }
 
+export function workflowCommands(c: Settings) {
+  const out = [];
+  for (const [name, route] of Object.entries(c.workflows)) {
+    if (!route.command) continue;
+    const takesImage = img2img(route);
+    const needsPrompt = route.fields.some((f) => f.from === "prompt") || !takesImage;
+    const cmd = command(route.command, route.description ?? `Run the ${name} workflow`).addStringOption((o) =>
+      o
+        .setName("prompt")
+        .setDescription(needsPrompt ? "Describe the image you want" : "Optional note for this request")
+        .setMaxLength(6000)
+        .setRequired(needsPrompt),
+    );
+    if (takesImage) {
+      cmd
+        .addAttachmentOption((o) => o.setName("image").setDescription("Upload an image for this request"))
+        .addStringOption((o) =>
+          o
+            .setName("tag")
+            .setDescription("Or the @tag printed under a previous wish in this room")
+            .setMaxLength(19),
+        );
+    }
+    out.push(cmd);
+  }
+  return out;
+}
+
 // `/limits` with nobody named reads the sender's own standing in the two windows that decide whether
 // their next wish is accepted. With a person named it draws that person's line at this instant, which
 // is all a reset has ever been here: the counters count from now, and every wish they sent — along
 // with the pictures and the `@id`s that came with them — stays exactly where it is on disk.
-export function limitsCommand() {
-  return command("limits", "See your usage, or clear somebody else's").addUserOption((o) =>
+export function limitsCommand(c?: Settings) {
+  return command(c?.commands.limits ?? "limits", "See your usage, or clear somebody else's").addUserOption((o) =>
     o.setName("user").setDescription("Whose usage to clear (admins only)"),
   );
 }
@@ -138,10 +172,23 @@ export function wish(
   superviseJob = supervise,
 ) {
   const policy = createHash("sha256").update(JSON.stringify(c.workflows)).digest("hex");
+  const directCommands = new Map<string, string>();
+  for (const [name, route] of Object.entries(c.workflows)) {
+    if (route.command) directCommands.set(route.command, name);
+  }
+  const slashFor = (routeName?: string) => {
+    const direct = routeName ? c.workflows[routeName]?.command : undefined;
+    if (direct) return "/" + direct;
+    if (typeof c.commands.wish === "string") return "/" + c.commands.wish;
+    const first = Object.values(c.workflows).find((r) => r.command)?.command;
+    return "/" + (first ?? "wish");
+  };
+  const statusCmd = "/" + c.commands.status;
+  const cancelCmd = "/" + c.commands.cancel;
   // One workflow means nothing to choose: the wording goes straight to it, and the router's own
   // question is never asked.
   const only = Object.keys(c.workflows).length === 1 ? Object.keys(c.workflows)[0]! : undefined;
-  const router = only ? undefined : routerOf(c);
+  const router = only || c.categories.length === 0 ? undefined : routerOf(c);
   q.onDiscard = (body) => discardUpload(dir, body.input);
   // A wish that survived the last process has no worker now: it would answer every /wish with
   // "already queued" forever. Clear it, and say so, before anyone can press anything.
@@ -201,7 +248,7 @@ export function wish(
       "Wish `@" +
       t.id +
       "`\nChoose the wording to render — or send " +
-      SLASH +
+      slashFor(t.body.route) +
       " again with it.\n\n**Prompt**\n```\n" +
       said +
       "\n```";
@@ -243,7 +290,7 @@ export function wish(
     const asked = [view.content, "", "**" + step.question + "**"];
     // A typed answer is the one answer a wisher can hunt for: every other question is a button, so
     // the reminder names both doors, and the operator's `placeholder:` still says what blank means.
-    if (step.kind === "text") asked.push("Type it in the field, or send " + SLASH + " again with it.");
+    if (step.kind === "text") asked.push("Type it in the field, or send " + slashFor(t.body.route) + " again with it.");
     view.content = asked.join("\n").slice(0, 1900);
     const rows: ActionRowBuilder<ButtonBuilder>[] = [];
     const add = (index: number, id: string, label: string) => {
@@ -329,13 +376,44 @@ export function wish(
   // Gate the wording and choose the workflow in one look. Where the workflow offers prompt help, the
   // enhancer then runs as its own turn on the plain route; the wisher sending the wording a second
   // time is the checkpoint before any question is asked.
-  async function settle(i: ChatInputCommandInteraction, t: Ticket, restated: boolean) {
+  async function settle(
+    i: ChatInputCommandInteraction,
+    t: Ticket,
+    restated: boolean,
+    forcedRoute?: string,
+  ) {
     const msg = question(i, wording(t.body));
-    const { category } = await advisor.review(msg, undefined, signal, router);
-    const route = category ? workflowOf(c, category) : only;
-    // A category the operator wrote but no workflow claimed is a legitimate answer with nowhere to
-    // go: say which one, and let the wisher rephrase or the operator add the key.
-    if (!route) throw new Notice(`Nothing claims the “${category}” category, so no workflow answers it.`);
+    const picked = forcedRoute ?? i.options.getString("workflow");
+    if (picked && !Object.hasOwn(c.workflows, picked))
+      throw new Notice(`Unknown workflow “${picked}”.`);
+    let category: string | undefined;
+    if (picked || !router) {
+      await advisor.gate(msg, signal);
+    } else {
+      ({ category } = await advisor.review(msg, undefined, signal, router));
+    }
+    let route: string | undefined;
+    if (picked) {
+      route = picked;
+    } else if (category) {
+      route = workflowOf(c, category);
+      // A category the operator wrote but no workflow claimed is a legitimate answer with nowhere to
+      // go: say which one, and let the wisher rephrase or the operator add the key.
+      if (!route) throw new Notice(`Nothing claims the “${category}” category, so no workflow answers it.`);
+    } else if (only) {
+      route = only;
+    } else {
+      const matches = Object.keys(c.workflows).filter((name) => img2img(c.workflows[name]!) === !!t.body.input);
+      if (matches.length === 1) route = matches[0]!;
+      else if (matches.length > 1)
+        throw new Notice("Choose a workflow with the workflow: option (" + matches.join(", ") + ").");
+      else
+        throw new Notice(
+          t.body.input
+            ? "No workflow accepts an image. Cancel, then send the wording without it."
+            : "No text2img workflow is configured: attach an image or name a previous wish with @id.",
+        );
+    }
     // Settle both directions here, before a single question is asked. Either
     // mismatch would otherwise only fail after the GPU has been handed over.
     if (img2img(c.workflows[route]!) !== !!t.body.input)
@@ -369,12 +447,14 @@ export function wish(
     );
   }
 
-  async function opened(i: ChatInputCommandInteraction) {
+  async function opened(i: ChatInputCommandInteraction, forcedRoute?: string) {
     const p = person(i);
     const open = q.active(p);
     // The dead end is the complaint: name the way out beside the reason.
-    if (open && open.status !== "draft") throw new Notice("Your wish is already queued. Use /status, or /cancel to start over.");
-    const prompt = validatePrompt(i.options.getString("prompt", true));
+    if (open && open.status !== "draft")
+      throw new Notice(`Your wish is already queued. Use ${statusCmd}, or ${cancelCmd} to start over.`);
+    const rawPrompt = i.options.getString("prompt") ?? (forcedRoute ? forcedRoute : "");
+    const prompt = validatePrompt(rawPrompt);
     // A draft waiting on a typed answer takes what is sent now as that answer, because its wording
     // already passed the gate and has nothing to restate. An image, or the tag option, means a new
     // wish instead — that is the one thing this shortcut must never swallow.
@@ -384,7 +464,7 @@ export function wish(
         : undefined;
     if (open && waiting?.kind === "text") return { t: record(open, waiting, prompt), restated: false, answered: true };
     if (open?.body.route && open.body.stage !== "restatement")
-      throw new Notice("Answer the open question, or /cancel the draft first.");
+      throw new Notice(`Answer the open question, or ${cancelCmd} the draft first.`);
     const upload = i.options.getAttachment("image");
     // A wish is posted with its own @id, written as code, and either the wording or
     // the tag option carries it. Copying it out of that post brings the backticks
@@ -440,24 +520,29 @@ export function wish(
   }
 
   async function handle(i: Hit): Promise<Reply> {
-    if (i.isChatInputCommand() && i.commandName === "limits") return limits(i);
-    if (i.isChatInputCommand() && i.commandName === "wish") {
-      const { t, restated, answered: filled } = await opened(i);
+    if (i.isChatInputCommand() && i.commandName === c.commands.limits) return limits(i);
+    if (
+      i.isChatInputCommand() &&
+      ((typeof c.commands.wish === "string" && i.commandName === c.commands.wish) ||
+        directCommands.has(i.commandName))
+    ) {
+      const forcedRoute = directCommands.get(i.commandName);
+      const { t, restated, answered: filled } = await opened(i, forcedRoute);
       // A question answered from the keyboard: the wording is one the gate already read, so the menu
       // continues from here rather than running the gate a second time over unchanged text.
       if (filled) return ask(t);
-      return settle(i, t, restated);
+      return settle(i, t, restated, forcedRoute);
     }
     const { action, t, text } = current(i, q);
-    if (action === "status") return ask(t);
-    if (action === "cancel") {
+    if (action === c.commands.status) return ask(t);
+    if (action === c.commands.cancel || (!i.isChatInputCommand() && action === "cancel")) {
       q.move(t, "cancelled");
       if (waiting?.id === t.id) waiting.cancel.abort();
       return { content: "Wish cancelled." };
     }
     if (t.status !== "draft" || t.body.policy !== policy)
-      throw new Notice("This draft is no longer current. Use /status or /cancel.");
-    if (action === "append") return ask(edit(i, t, q));
+      throw new Notice(`This draft is no longer current. Use ${statusCmd} or ${cancelCmd}.`);
+    if (action === c.commands.append) return ask(edit(i, t, q));
     // The three doors at the wording checkpoint. `wrote` is the field's submit; an empty field keeps
     // the wisher's own wording, which is what the field said an empty one would do.
     if (action === "keep") return ask(adopted(t, t.body.prompt));
@@ -540,37 +625,44 @@ export function wish(
       const route = c.workflows[t.route];
       if (!route || t.body.policy !== policy) throw new Error("Changed workflow");
       outputOf(c);
-      await superviseJob(
-        c.supervisor,
-        AbortSignal.any([signal, cancel.signal]),
-        async (deadline) => {
+      const executeRender = async (deadline: AbortSignal) => {
+        deadline.throwIfAborted();
+        job = q.move(t, "running");
+        await render(c, dir, route, job, deadline, async (data, name) => {
           deadline.throwIfAborted();
-          job = q.move(t, "running");
-          await render(c, dir, route, job, deadline, async (data, name) => {
-            deadline.throwIfAborted();
-            job = q.move(job, "sending");
-            await publish(client, t, c.channels, {
-              content: "<@" + t.user + "> " + route.post.end + "\n`@" + t.id + "`",
-              files: [{ attachment: data, name }],
-            });
-            job = q.move(job, "sent");
+          job = q.move(job, "sending");
+          await publish(client, t, c.channels, {
+            content: "<@" + t.user + "> " + route.post.end + "\n`@" + t.id + "`",
+            files: [{ attachment: data, name }],
           });
-        },
-        c.comfy_dir,
-        // Whoever pressed hears once that the machine is not free yet, addressed to
-        // them with their own tag; the retries after this stay quiet. A failed notice
-        // never costs the render.
-        async (why) => {
-          try {
-            await publish(client, t, c.channels, {
-              content:
-                "<@" + t.user + "> " + (why === "starting" ? c.busy_starting : c.busy) + " · `@" + t.id + "`",
-            });
-          } catch {
-            console.error("Could not tell the person their wish is waiting.");
-          }
-        },
-      );
+          job = q.move(job, "sent");
+        });
+      };
+      if (c.supervisor) {
+        await superviseJob(
+          c.supervisor,
+          AbortSignal.any([signal, cancel.signal]),
+          executeRender,
+          c.comfy_dir,
+          // Whoever pressed hears once that the machine is not free yet, addressed to
+          // them with their own tag; the retries after this stay quiet. A failed notice
+          // never costs the render.
+          async (why) => {
+            try {
+              await publish(client, t, c.channels, {
+                content:
+                  "<@" + t.user + "> " + (why === "starting" ? c.busy_starting : c.busy) + " · `@" + t.id + "`",
+              });
+            } catch {
+              console.error("Could not tell the person their wish is waiting.");
+            }
+          },
+        );
+      } else {
+        await executeRender(
+          AbortSignal.any([signal, cancel.signal, AbortSignal.timeout(c.deadline_seconds * 1000)]),
+        );
+      }
     } catch (e) {
       if (cancel.signal.aborted) return;
       const status = q.get(t.id);
@@ -630,7 +722,12 @@ export function wish(
   }
 
   return {
-    commands: [wishCommand(c), limitsCommand(), ...draftCommands()],
+    commands: [
+      ...(typeof c.commands.wish === "string" ? [wishCommand(c)] : []),
+      ...workflowCommands(c),
+      limitsCommand(c),
+      ...draftCommands(c.commands),
+    ],
     handle,
     modal,
     worker,
@@ -648,7 +745,7 @@ export async function start(cfg: Settings, directory: string) {
   const c = { ...cfg, comfy_dir: resolve(directory, cfg.comfy_dir) };
   // A previous interruption may have left Comfy running. Repair a verified
   // handoff before depending on Discord, the advisor or a valid workflow.
-  await recoverSupervisor(c.supervisor, c.comfy_dir);
+  if (c.supervisor) await recoverSupervisor(c.supervisor, c.comfy_dir);
   check(cfg, directory);
   const dir = root(directory, cfg.state_dir, "persephone-wish-shelf");
   initShelf(dir);

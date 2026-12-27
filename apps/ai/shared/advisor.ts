@@ -16,11 +16,11 @@ export const adapter = z.strictObject({ config: z.string().min(1), profile: z.st
 export function readAdapter(spec: z.output<typeof adapter>, directory: string, tokenEnv: string) {
   const settings = parseSettings(readFileSync(resolve(directory, spec.config), "utf8"));
   const p = settings.profiles.find((p) => p.id === spec.profile);
-  if (p?.kind !== "discord-public" || !p.gate) throw new Error("Select a discord-public profile with a gate");
+  if (p?.kind !== "discord-public") throw new Error("Select a discord-public profile");
   if (
     p.discord.tokenEnv === tokenEnv ||
     p.modelEnv.includes(tokenEnv) ||
-    p.gate.keyEnv === tokenEnv ||
+    p.gate?.keyEnv === tokenEnv ||
     (process.env[tokenEnv] && process.env[tokenEnv] === process.env[p.discord.tokenEnv])
   )
     throw new Error("Use separate bot credentials");
@@ -132,6 +132,7 @@ export class Advisor {
   async gate(m: Message, stop: AbortSignal): Promise<void> {
     const { signal, deadline, unlock } = this.lock(m, stop);
     try {
+      if (!this.source.profile.gate) return;
       const decision = await classify(this.source.profile.gate, m.text, secret, signal, this.http);
       if (decision === null) throw new Notice("This request was declined.");
       if (typeof decision !== "string") throw new Notice("Request declined. " + decision.nudge.slice(0, 1650));
@@ -180,11 +181,11 @@ export class Advisor {
       const { profile: p, omp } = this.source;
       const { signal, deadline, unlock } = this.lock(m, stop);
     try {
-      const decision = await classify(p.gate, m.text, secret, signal, this.http);
+      const decision = p.gate ? await classify(p.gate, m.text, secret, signal, this.http) : "";
       if (decision === null) throw new Notice("This request was declined.");
       const nudge = typeof decision !== "string";
       if (routes && !nudge) {
-        return { category: await choose(p.gate!, routes, m.text, signal, this.http) };
+        return p.gate ? { category: await choose(p.gate, routes, m.text, signal, this.http) } : {};
       }
       // A refine with no instruction set is a gap in the operator's YAML, and nothing stands in
       // for it: say so rather than inventing a sentence they never wrote.
