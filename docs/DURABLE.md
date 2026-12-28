@@ -296,3 +296,11 @@ allowed. Migration: dual-file like step 6's archive — the app posts to both st
 is authoritative for new wishes, and `requests.sqlite` retires on a quiet-restart window, same
 bar as the `logs` table. Until the cutover, `WishLedger` is covered by `dura.test.ts` (preview
 codes, chained renders, reopen, cancel) — 8/8 green — while bot and MCP still ride the queue.
+
+Wire-code compatibility at the flip: the MCP's public wish code is `id.rev`, and sessions may be
+holding open drafts when the store changes. The ledger therefore mints codes as
+`<conversation-short-id>.<rev>` — same shape, per-wisher like `id.rev` was — and a code from the
+queue era simply fails the `replace` CAS as a stale preview does today ("That preview changed"),
+which is already a defined, answerable outcome rather than a crash. In-flight renders at the flip
+moment are drained before the authority moves: intake dual-writes, but only one store may own a
+wish mid-render, and it is the one that created it.
