@@ -320,3 +320,46 @@ socket. Nothing second opens `gw.sqlite`; the relay's only state is the YAML poi
 identity both ends derive from the same wish directory. Mid-render wishes at the flip moment
 belong to whichever store created them — the queue-era rows stay where they are, and the live
 view (§ next) is what will let readers stop asking `requests.sqlite`.
+
+## 10. Live view, journal-as-archive, and the multi-host call (2026-12-28, landed)
+
+The live view from §9 exists on both stores. `Ledger.window` and `WishLedger.window` page one
+room's committed transcript from an opaque, backend-owned cursor — oldest first, and a reader that
+polls, drifts, and re-reads from its last cursor gets the gap filled, because the journal is the
+buffer and nothing per-viewer is kept anywhere. `transcriptRoute` (in the `dura.ts` seam, behind a
+`TranscriptSource` interface both ledgers satisfy) answers `GET /transcript`: no room parameter
+lists the rooms, a room answers one base64url-cursored page, only a broken cursor token earns a
+400, and a first-seen room is 200-with-empty. The wish app mounts it on the MCP socket; the
+messaging gateway opens a private `view.sock` beside each store from `Gateway.openView`, after
+`ready()` and the startup projection have settled the journal — a reader never sees a half-recovered
+room, and the socket file left by an unclean exit is removed before binding, since `Ledger.open`
+has already refused a second owner of the store. Committed `gw.outbound` entries carry the answer's
+OMP session id, so a client that wants the model's own live view follows that id into Tern rather
+than re-rendering the turn over a transcript.
+
+The archive stopped being a second store. In durable mode filing happens only through
+`Ledger.project`: intake files the question from its own entry, delivery files the answer from the
+committed one, observed traffic files after `fileObserved`, and startup sweeps every room — each row
+stamped with the entry's commit time, never a second clock. The `gateway-ledger` test deletes the
+archive and rebuilds it from the journal, byte for byte identical to what the live process wrote,
+and a second projection writes nothing. The `seen` claim table retired from the durable path with
+it: intake's journal claim is the only claim, and `seen.n` stays zero across intake and redelivery
+in the same test. The `logs` table remains where it earns its keep — the archive claim that keeps a
+reprojection from doubling Markdown written before the ledger existed — and rate/pairing state
+(`turns`, `blocked`, `held`) was never part of the drift pair.
+
+**Chord, deferred with evidence.** Nothing here needs a second driver today. The chord
+node-sqlite adapter is WAL + `BEGIN IMMEDIATE` (dist/sqlite `node.js:132,182`, busy timeout via the
+driver's own `timeout` option at `:174-179`), so the journal is
+read-shareable across processes, but task driving is one-process-only, and the deployment is one
+operator box with one `serve` per profile store. Every second consumer already attaches through
+the owning process instead of opening the database a second time: the Unserve MCP relays over
+`unserve.sock`, live viewers read `view.sock`, the archive projection runs inside `serve`. Wiring
+Chord would mean driving one journal from two hosts, and there is no second host — failover of the
+operator box is operator-mediated, exactly as before the port. The schema pays for the option
+already: rooms, claims, tasks, and entries are Chord objects, and `openNodeSqliteStorage` is a
+Chord adapter, so deferral costs nothing at the seam (`dura.ts` remains the only module that
+imports the SDK). Reopen the decision when one of two needs is real: the gateway must survive the
+operator box (a second Chord host, Postgres storage, driver role handed over), or the GPU box
+starts claiming from the same journal the gateway serves — at which point the sockets keep readers
+unmoved and only the driver moves.
