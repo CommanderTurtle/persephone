@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { readFileSync, statSync } from "node:fs";
 import { adapter } from "../shared/advisor.ts";
@@ -243,6 +244,9 @@ export const config = z
     }
   });
 
+// The answers must have been asked under this file: a draft whose YAML changed underneath it is
+// no longer current, exactly as if its question had been deleted.
+export const policyOf = (c: Settings) => createHash("sha256").update(JSON.stringify(c.workflows)).digest("hex");
 export type Settings = z.output<typeof config>;
 export type Workflow = z.output<typeof route>;
 export type Step = z.output<typeof step>;

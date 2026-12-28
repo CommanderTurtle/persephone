@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { YAML } from "bun";
 import { Queue } from "../../shared/queue.ts";
 import { config } from "../config.ts";
@@ -81,7 +81,7 @@ function setup() {
       },
     },
     new AbortController().signal,
-    mcpIdentity(yamlPath),
+    mcpIdentity(dirname(yamlPath)),
     yamlPath,
   );
   return { dir, q, c, tools, gated: () => gates };
@@ -127,7 +127,7 @@ test("a wish walks the channel flow end to end and queues without a post", async
   expect(q.next(raw.guild_id)?.id).toBe(id);
   expect(q.published(id, row)).toBe(false); // nothing was posted
 
-  const status = tools.status(id);
+  const status = await tools.status(id);
   expect(status.text).toContain("Status: queued (queue position 1)");
   // The submitted wish already occupies its weekly slot, exactly as the bot counts it.
   expect(status.text).toContain("1 of 5 create wishes this week");
@@ -173,7 +173,7 @@ test("cancel answers at every step, and defaults leave the graph in charge", asy
   expect(q.pending("queued").length).toBe(1);
 });
 
-test("the tutorial is the YAML read live: names and their routing definitions", () => {
+test("the tutorial is the YAML read live: names and their routing definitions", async () => {
   const { tools } = setup();
   const text = tools.tutorial();
   expect(text).toContain("This tool allows you to run ComfyUI generations that have been configured.");
@@ -184,9 +184,9 @@ test("the tutorial is the YAML read live: names and their routing definitions", 
   expect(text).not.toContain("Painterly"); // steps and buttons are not the instruction set
 });
 
-test("status with no wish open still says where the wisher stands", () => {
+test("status with no wish open still says where the wisher stands", async () => {
   const { tools } = setup();
-  const text = tools.status().text;
+  const text = (await tools.status()).text;
   expect(text).toContain("Wishing as mcp:"); // the id an operator may need in the profile allow list
   expect(text).toContain("Your usage:");
   expect(text).toContain("No open wish");
@@ -207,7 +207,7 @@ test("a sent wish states the literal shelf paths it left, png and webp", async (
   writeFileSync(join(dir, "output", id + ".png"), "png");
   writeFileSync(join(dir, "output", id + ".webp"), "webp");
   q.move(q.get(id), "sent");
-  const text = tools.status(id).text;
+  const text = (await tools.status(id)).text;
   expect(text).toContain(join(dir, "output", id + ".png"));
   expect(text).toContain(join(dir, "output", id + ".webp"));
   expect(text).not.toContain(id + ".jpg"); // the extensions that did not land go unstated
@@ -216,7 +216,7 @@ test("a sent wish states the literal shelf paths it left, png and webp", async (
 test("a wish code only opens its owner's story", async () => {
   const { q, tools } = setup();
   const theirs = q.create({ user: "1000000000000000011", guild: raw.guild_id, channel: "40" }, { prompt: "a foreign boat" } as never);
-  const foreign = tools.status(theirs.id + ".1");
+  const foreign = await tools.status(theirs.id + ".1");
   expect(foreign.isError).toBe(true);
   expect(foreign.text).toBe("That wish belongs to someone else.");
 });

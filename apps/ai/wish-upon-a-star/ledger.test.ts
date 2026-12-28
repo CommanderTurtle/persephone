@@ -1,0 +1,285 @@
+import { test, expect } from "bun:test";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Notice } from "../shared/queue.ts";
+import { policyOf, config } from "./config.ts";
+import { LedgerWish, ledgerRunners, wishKey } from "./ledger.ts";
+import { initShelf } from "./shelf.ts";
+import { WishLedger } from "../../persephone/src/dura.ts";
+
+// The wish store on the durable spine, with only the GPU and the room stood in for. The ledger,
+// the claims, the chained task and the shelf are the real thing — the same stand-in discipline
+// wish.test.ts applies to ComfyUI and Discord.
+const raw = {
+  guild_id: "7",
+  channels: ["40"],
+  token_env: "LEDGER_TEST_TOKEN",
+  advisor: { config: "messaging-example.yaml", profile: "lounge" },
+  comfy_dir: "comfy",
+  output: "out",
+  supervisor: {
+    basalt_pane: "basalt",
+    comfy_pane: "comfy",
+    basalt_command: ["bin/basalt"],
+    comfy_command: ["uv", "run", "main.py"],
+  },
+  categories: [{ id: "imagine", criteria: "a picture asked for in words" }],
+  suggest_text: "Rewrite this wish more vividly.",
+  workflows: {
+    create: {
+      workflow: "gen.json",
+      weekly: 5,
+      success: ["imagine"],
+      suggest: false,
+      steps: [],
+      fields: [{ node: 1, field: "text", from: "prompt" }],
+    },
+  },
+};
+
+const p = { user: "1", guild: "7", channel: "40" };
+
+type Spine = {
+  dir: string;
+  c: ReturnType<typeof config.parse>;
+  q: LedgerWish;
+  ledger: WishLedger;
+  said: { content: string; files?: { name: string }[] }[];
+  rendered: () => number;
+  failFor: (id: string) => void;
+  // Held while the stand-in GPU waits at its door, so a cancel is sure to arrive mid-flight.
+  release: () => void;
+  stop: () => Promise<void>;
+};
+
+async function spine(options: { holdRender?: boolean } = {}): Promise<Spine> {
+  const dir = mkdtempSync(join(tmpdir(), "ledger-"));
+  mkdirSync(join(dir, "out"), { recursive: true });
+  const c = config.parse({ ...raw, comfy_dir: dir });
+  initShelf(dir);
+  const said: Spine["said"] = [];
+  let renders = 0;
+  const failing = new Set<string>();
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  // The stand-in GPU: the wish's file appears on the shelf exactly where the real render leaves
+  // it, so the post phase reads bytes from disk like any other run.
+  const fakeRender = async (
+    _c: unknown,
+    shelf: string,
+    _route: unknown,
+    t: { id: string },
+    signal: AbortSignal,
+    send: (data: Buffer, name: string) => Promise<void>,
+  ) => {
+    signal.throwIfAborted();
+    // Held at the door on request — abortably — so a cancel lands after the task started and
+    // before the GPU was spent.
+    if (options.holdRender)
+      await Promise.race([
+        gate,
+        new Promise<never>((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(new Error("aborted at the GPU door")));
+        }),
+      ]);
+    renders++;
+    if (failing.has(t.id)) throw new Error("ComfyUI never answered");
+    writeFileSync(join(shelf, "output", t.id + ".png"), "png bytes");
+    await send(Buffer.from("png bytes"), t.id + ".png");
+  };
+  const runners = ledgerRunners(c, dir, async (_env, payload) => {
+    said.push(payload);
+  }, {
+    render: fakeRender as never,
+    // No tmux, no machine-wide door for the test: the run goes straight through.
+    supervise: (async (_c: unknown, signal: AbortSignal, run: (s: AbortSignal) => Promise<unknown>) =>
+      await run(signal)) as never,
+  });
+  const ledger = await WishLedger.open(dir, runners);
+  const q = new LedgerWish(ledger, dir);
+  await ledger.ready();
+  return {
+    dir,
+    c,
+    q,
+    ledger,
+    said,
+    rendered: () => renders,
+    failFor: (id) => void failing.add(id),
+    release: () => release(),
+    stop: () => ledger.close(),
+  };
+}
+
+// The task drives itself; tests watch it land rather than polling a worker.
+async function settled(q: LedgerWish, id: string): Promise<Awaited<ReturnType<LedgerWish["get"]>>> {
+  for (let ms = 0; ms < 5000; ms += 25) {
+    const t = await q.get(id);
+    if (t.status === "sent" || t.status === "failed" || t.status === "cancelled") return t;
+    await Bun.sleep(25);
+  }
+  throw new Error("the wish never settled");
+}
+
+test("the preview lives on the ledger, and its code guards every press", async () => {
+  const s = await spine();
+  try {
+    const t = await s.q.create(p, { prompt: "a boat", policy: policyOf(s.c) });
+    expect(t.id).toMatch(/^[a-f0-9]{16}$/);
+    expect(t.status).toBe("draft");
+    // One draft per person, the same lock the queue's unique index gave.
+    await expect(s.q.create(p, { prompt: "another boat", policy: policyOf(s.c) })).rejects.toThrow(Notice);
+    const edited = await s.q.edit(t, { prompt: "a faster boat" });
+    expect(edited.rev).toBeGreaterThan(t.rev);
+    // The stale code is exactly the stale press.
+    await expect(s.q.edit(t, { prompt: "a third wording" })).rejects.toThrow("That preview changed");
+    const open = await s.q.active(p);
+    expect(open?.body.prompt).toBe("a faster boat");
+    // The button's binding: only the current code belongs to the person.
+    const held = await s.q.owned(p, open!.id + "." + open!.rev);
+    expect(held.body.prompt).toBe("a faster boat");
+    await expect(s.q.owned(p, open!.id + ".1")).rejects.toThrow("That preview changed");
+    await s.q.move(open!, "cancelled");
+    expect(await s.q.active(p)).toBeUndefined();
+  } finally {
+    await s.stop();
+  }
+});
+
+test("submit claims once, the chain renders once, and the post states the shelf file", async () => {
+  const s = await spine();
+  try {
+    const draft = await s.q.create(p, { prompt: "a lighthouse at dusk", policy: policyOf(s.c) });
+    const submitted = await s.q.submit(draft, "create", 5);
+    expect(submitted.status).toBe("queued");
+    // A redelivery of the same id finds the claim and changes nothing.
+    expect(await s.ledger.intake(wishKey(p), draft.id, { prompt: "a lighthouse at dusk" } as never)).toBeNull();
+    const done = await settled(s.q, draft.id);
+    expect(done.status).toBe("sent");
+    expect(done.error).toBeNull();
+    expect(s.rendered()).toBe(1);
+    // Announce first, delivery second — the room heard both, in order.
+    expect(s.said[0]?.content).toContain("<@1>");
+    expect(s.said.at(-1)?.files?.map((f) => f.name)).toEqual([draft.id + ".png"]);
+    expect(existsSync(join(s.dir, "output", draft.id + ".png"))).toBe(true);
+    expect(await s.q.published(draft.id, p)).toBe(true);
+    expect(await s.q.published(draft.id, { ...p, channel: "41" })).toBe(false);
+    expect(await s.q.weekly(p, "create")).toBe(1);
+  } finally {
+    await s.stop();
+  }
+});
+
+test("a failed render is committed and answered with the failure line, not a silence", async () => {
+  const s = await spine();
+  try {
+    const draft = await s.q.create(p, { prompt: "a doomed boat", policy: policyOf(s.c) });
+    s.failFor(draft.id);
+    await s.q.submit(draft, "create", 5);
+    const failed = await settled(s.q, draft.id);
+    expect(failed.status).toBe("failed");
+    expect(failed.error).toBe("ComfyUI never answered");
+    expect(s.rendered()).toBe(1); // the GPU was spent once, and the ledger says so
+    expect(s.said.at(-1)?.content).toContain("<@1>");
+    expect(s.said.at(-1)?.files).toBeUndefined();
+    // A failed wish took its weekly slot, exactly as the queue counted accepted wishes.
+    expect(await s.q.weekly(p, "create")).toBe(1);
+    // `/limits` starts the windows over through a claim, not a table.
+    await s.q.reset(p);
+    expect(await s.q.weekly(p, "create")).toBe(0);
+  } finally {
+    await s.stop();
+  }
+});
+
+test("the weekly limit refuses the submit and keeps the draft, then a reset opens it again", async () => {
+  const s = await spine();
+  try {
+    for (let n = 0; n < 5; n++) {
+      const draft = await s.q.create(p, { prompt: "boat " + n, policy: policyOf(s.c) });
+      await s.q.submit(draft, "create", 5);
+      await settled(s.q, draft.id);
+    }
+    const sixth = await s.q.create(p, { prompt: "boat five", policy: policyOf(s.c) });
+    await expect(s.q.submit(sixth, "create", 5)).rejects.toThrow("Weekly limit reached for create (5 per 7 days)");
+    // The draft survived the refusal: nothing was claimed, nothing was queued.
+    const open = await s.q.active(p);
+    expect(open?.body.prompt).toBe("boat five");
+    await s.q.reset(p);
+    const submitted = await s.q.submit(open!, "create", 5);
+    expect(submitted.status).toBe("queued");
+    await settled(s.q, sixth.id);
+  } finally {
+    await s.stop();
+  }
+});
+
+test("cancel stops a wish mid-flight and the claim outlives the process", async () => {
+  // The GPU held at its door, so the wish is certainly running when the person presses cancel —
+  // the claim and the abort, not the render, decide what this process and the next one report.
+  const s = await spine({ holdRender: true });
+  try {
+    const draft = await s.q.create(p, { prompt: "a boat to forget", policy: policyOf(s.c) });
+    await s.q.submit(draft, "create", 5);
+    for (let n = 0; n < 100; n++) {
+      if ((await s.q.get(draft.id)).status === "running") break;
+      await Bun.sleep(25);
+    }
+    expect((await s.q.get(draft.id)).status).toBe("running");
+    const stopped = await s.q.move(await s.q.get(draft.id), "cancelled");
+    expect(stopped.status).toBe("cancelled");
+    s.release(); // let the held door close so the aborted task can finish settling
+    // The wish's own task is no longer live; the cancel claim decides the status from here on.
+    const live = await s.ledger.live(wishKey(p));
+    expect(live.filter((run) => run.externalId === draft.id).length).toBe(0);
+    expect((await settled(s.q, draft.id)).status).toBe("cancelled");
+    expect(s.rendered()).toBe(0); // the GPU was never reached, so nothing was spent
+  } finally {
+    await s.stop();
+  }
+});
+
+test("restart closes the one-turn window: a committed render reposts, the GPU is never re-billed", async () => {
+  // First process: the wish renders and commits its answer; the harness goes down with delivery
+  // the only step left undone — the one-turn window, caught at the render claim.
+  const s = await spine();
+  const draft = await s.q.create(p, { prompt: "a boat across the crash", policy: policyOf(s.c) });
+  const submitted = await s.q.submit(draft, "create", 5);
+  expect(submitted.status).toBe("queued");
+  for (let ms = 0; ms < 5000; ms += 10) {
+    if (await s.ledger.claimed(wishKey(p), draft.id + ":rendered")) break;
+    await Bun.sleep(10);
+  }
+  expect(await s.ledger.claimed(wishKey(p), draft.id + ":rendered")).toBe(true);
+  const claimed = (await s.ledger.channel((await s.ledger.roomId(wishKey(p)))!)).claimed;
+  const wasDelivered = claimed[draft.id + ":delivered"] !== undefined;
+  await s.stop(); // the process dies here, mid-delivery at worst
+  // Second process on the same store: the render task must not run again — its stand-in throws —
+  // and whatever delivery is still owed lands from the committed entry and the shelf.
+  const said2: Spine["said"] = [];
+  let renders = 0;
+  const ledger2 = await WishLedger.open(
+    s.dir,
+    ledgerRunners(s.c, s.dir, async (_env, payload) => void said2.push(payload), {
+      render: (async () => {
+        renders++;
+        throw new Error("the GPU must not be spent twice");
+      }) as never,
+      supervise: (async (_c: unknown, signal: AbortSignal, run: (s: AbortSignal) => Promise<unknown>) =>
+        await run(signal)) as never,
+    }),
+  );
+  const q2 = new LedgerWish(ledger2, s.dir);
+  await ledger2.ready();
+  const done = await settled(q2, draft.id);
+  expect(done.status).toBe("sent");
+  expect(renders).toBe(0);
+  const posts = said2.filter((line) => line.files);
+  if (wasDelivered) expect(posts.length).toBe(0); // the post had already landed; no echo
+  else expect(posts.length).toBe(1); // the owed delivery reposts from disk, once
+  expect(await q2.published(draft.id, p)).toBe(true);
+  await ledger2.close();
+});

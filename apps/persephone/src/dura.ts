@@ -735,6 +735,13 @@ export class WishLedger {
     return rooms.rooms[key];
   }
 
+  /** Every wisher key the ledger has ever seen, with its conversation — for id-addressed reads. */
+  async rooms(): Promise<Record<string, ConversationId>> {
+    const conversation = await this.harness.conversation(this.root, context);
+    const rooms = await conversation!.commit(async (tx) => ({ rooms: { ...(await tx.doc(Rooms, this.root)).rooms } }), context);
+    return rooms.rooms;
+  }
+
   private async read(key: string): Promise<WishChannel | undefined> {
     const conversationId = await this.roomId(key);
     if (conversationId === undefined) return undefined;
@@ -831,6 +838,19 @@ export class WishLedger {
   /** Whether an id has been seen at all — the redelivery question the claims table answered. */
   async claimed(key: string, externalId: string): Promise<boolean> {
     return (await this.read(key))?.claimed[externalId] !== undefined;
+  }
+
+  /** Write one named claim — the door `/limits` (`:reset`) and other counters knock on. */
+  async claim(key: string, tag: string, value: string): Promise<void> {
+    const conversation = await this.harness.conversation(this.root, context);
+    await conversation!.commit(
+      async (tx) => {
+        const conversationId = await roomFor(tx, this.root, key);
+        const doc = await tx.doc(Wishes, conversationId);
+        doc.claimed[tag] = value;
+      },
+      context,
+    );
   }
 
   /** The committed result of one wish, once its render has landed. */

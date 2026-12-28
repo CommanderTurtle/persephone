@@ -273,7 +273,7 @@ See the original OMP Report:
 
 [Original.md](https://a.shel.sh/#ss:WP@Oi3_tM'pYa&Ws?iGDYwFad*XD_C_lNutEsSr,ntzwm&) "Layered Substrates for Agentic Harnesses"
 
-## 9. The wish store on the same spine (2026-12-28, in flight)
+## 9. The wish store on the same spine (2026-12-28, landed)
 
 The wish app answers to the same shape §5 describes, in the same seam (`dura.ts` only; the SDK
 still enters nowhere else). `WishLedger` is to a wish store what `Ledger` is to a profile:
@@ -292,15 +292,31 @@ still enters nowhere else). `WishLedger` is to a wish store what `Ledger` is to 
 The phase discipline is the proven one: a crash between render and commit repeats the GPU work
 (the accepted cost, identical to today's worker death); a crash after it re-delivers from the
 committed entry and never re-bills; the queued line may repeat once, which the notifier always
-allowed. Migration: dual-file like step 6's archive — the app posts to both stores, the ledger
-is authoritative for new wishes, and `requests.sqlite` retires on a quiet-restart window, same
-bar as the `logs` table. Until the cutover, `WishLedger` is covered by `dura.test.ts` (preview
-codes, chained renders, reopen, cancel) — 8/8 green — while bot and MCP still ride the queue.
+allowed. `ledger.test.ts` stands the GPU and the room in for the spine's six load-bearing
+promises — the preview lock and its CAS codes, claim-once intake with the chain rendering once,
+the failure line carried by the committed entry, the weekly refusal that keeps the draft, a
+cancel landing while the GPU door is held, and the crash window itself: reopen a store whose
+render committed but whose delivery did not, and the second process answers `sent` with zero
+renders, reposting the owed delivery from disk exactly once (zero reposts when the first process
+did finish posting). 6/6 green, `wish.test.ts` 28/28 and the MCP's `core.test.ts` 7/7 on the now
+async-aware shared code, `tsc` clean across the repo.
 
-Wire-code compatibility at the flip: the MCP's public wish code is `id.rev`, and sessions may be
-holding open drafts when the store changes. The ledger therefore mints codes as
-`<conversation-short-id>.<rev>` — same shape, per-wisher like `id.rev` was — and a code from the
-queue era simply fails the `replace` CAS as a stale preview does today ("That preview changed"),
-which is already a defined, answerable outcome rather than a crash. In-flight renders at the flip
-moment are drained before the authority moves: intake dual-writes, but only one store may own a
-wish mid-render, and it is the one that created it.
+The flip itself is `apps/ai/wish-upon-a-star/ledger.ts`: a `LedgerWish` that answers every
+question `Queue` answered (drafts are the channel document's `preview`, claims carry its
+`claimed`, statuses are re-derived from claim stages, `id.rev` codes ride the preview document's
+revision), and `ledgerRunners`, which splits `run()`'s GPU turn along the task's phase lines —
+announce posts the queued line, render spends the GPU and leaves the shelf files, deliver posts
+from disk (never from memory), and the machine-wide supervisor handoff still runs first. The
+store interface `WishStore` sits beside the queue in `shared/queue.ts` and tolerates sync or
+async answers, so `connect()` runs either store — vidya and every other app keep their
+`requests.sqlite` until they choose otherwise; the wish app passes a ledger. Counting parity was
+measured against the queue's own SQL: a failed wish spends its weekly slot but not the rate
+window, and board position counts every live task ahead, by task id, whoever posted it.
+
+The MCP flipped with it, and the single-driver rule is why: a chord store has exactly one
+driving process, so the tools are now hosted inside the wish server (`mcp/host.ts`, served over
+`<shelf>/unserve.sock`) and the stdio `mcp/server.ts` relays one JSON line per line to that
+socket. Nothing second opens `gw.sqlite`; the relay's only state is the YAML pointer, and an
+identity both ends derive from the same wish directory. Mid-render wishes at the flip moment
+belong to whichever store created them — the queue-era rows stay where they are, and the live
+view (§ next) is what will let readers stop asking `requests.sqlite`.

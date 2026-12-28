@@ -8,8 +8,13 @@ the picture out of the same shelf. Jev does the hard work of matching the wish; 
 nothing but plain language.
 
 Nothing is reimplemented here. The tools in [`core.ts`](core.ts) press exactly the functions the
-Discord buttons press (`settleDraft`, `recordAnswer`, `confirmReady`, the same `Queue` in the
-same `requests.sqlite`), so the flow can never drift from the app or the YAML.
+Discord buttons press (`settleDraft`, `recordAnswer`, `confirmReady`, the same wish store — the
+durable ledger — in the same shelf), so the flow can never drift from the app or the YAML. And
+they press them **inside the wish server's own process**: the server hosts the tools over a unix
+socket beside the shelf ([`host.ts`](host.ts)), and this stdio process only relays JSON lines to
+that socket ([`server.ts`](server.ts)). The spine allows exactly one driving process per store,
+and the relay keeps this front end on the server's side of that line — the same queue position,
+the same advisor, the same claims, no second writer and nothing to drift.
 
 ## Running
 
@@ -41,11 +46,13 @@ same `requests.sqlite`), so the flow can never drift from the app or the YAML.
    }
    ```
 
-The MCP opens the wish server's own `requests.sqlite` (WAL, writers waited out, never swept) and
-the Jev endpoint straight from the YAML. If the advisor profile names senders (a public profile
+The relay finds the socket at `<shelf>/unserve.sock` — the shelf is derived from the YAML exactly
+the way the server derives it, so the YAML alone is enough to find a running server. While the
+wish server is down the tools answer honestly ("start it") instead of pretending to be one. If
+the advisor profile names senders (a public profile
 with an `allow:` list is strict — exact ids only), add this front end's identity to it:
 `wish_status`'s first line prints it — `Wishing as mcp:<hash>` — stable per machine + OS user +
-wish file (see [Identity](#identity)); a profile with no `allow:` list answers everyone already.
+wish directory (see [Identity](#identity)); a profile with no `allow:` list answers everyone already.
 
 ## Tools
 
@@ -70,10 +77,11 @@ front ends use):
    `default`/`roll`, or a typed `fill` where an empty answer leaves the graph's own value in
    charge.
 4. `done` → the rate window, gate (only for wording that changed) and output watches pass, and the
-   wish joins the **same queue at the same priority** as every channel user: nobody gets pushed
-   back because a model wished.
-5. The running server's worker renders it. `wish_status` reports `queued → running → sent`;
-   failures carry the reason.
+   wish joins the **same board at the same priority** as every channel user: one claim, one entry
+   and one task in the durable ledger, behind whoever got there first — nobody gets pushed back
+   because a model wished.
+5. The running server's task driver renders it. `wish_status` reports `queued → running → sent`;
+   failures carry the reason, straight from the committed entry.
 
 ## Delivery and identity
 
@@ -83,17 +91,19 @@ but a wish addressed to the synthetic `mcp:` channel is **never posted publicly*
 delivery. `@id` tags are scoped to this front end's own wishes, exactly as they are scoped to one
 channel on Discord.
 
-The identity is `mcp:<hash>` derived from machine + OS user + wish file, so it is stable across
-restarts and distinct per wish file. That single string reuses every per-user mechanism unchanged:
-the queue's active-wish lock, weekly and rate windows, the advisor's sessions and rate ledger
-(kept under `<shelf>/mcp/`, beside the server's own store).
+The identity is `mcp:<hash>` derived from machine + OS user + wish directory, so it is stable
+across restarts and distinct per wish file — the wish server and the relay hash the same pointer
+from opposite ends. That single string reuses every per-user mechanism unchanged: the ledger's
+one-draft lock, weekly and rate windows, and the advisor's sessions and rate ledger — the tools
+run on the server's own advisor, keyed by that person id, the same store a channel wisher gets.
 
 ## Limits, honestly
 
 - The wish server must already be running: it renders and owns the panes.
 - No `/append` tool — re-sending the wording at the checkpoint is the same door the bot offers.
 - `image` is a local path; nothing is fetched from URLs.
-- Multi-host is out of scope: one `requests.sqlite`, one writer-wait, like the app itself.
+- Multi-host is out of scope: one driving process per shelf store (`gw.sqlite`), like the app
+  itself — which is exactly why the tools are hosted by the server and relayed, not re-opened.
 - MCP calls are answered one at a time; the model is not expected to pace itself against the
   windows. Rate and weekly limits are per wisher, and the synthetic `mcp:` wisher has its own, so
   neither the model nor a human crowds the other out, and no MCP wish costs a Discord message.

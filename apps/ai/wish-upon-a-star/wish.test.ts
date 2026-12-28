@@ -267,15 +267,15 @@ test("a stray file in the delivery directory is refused, not shelved", async () 
   }
 });
 
-test("a graph that clones nothing may not name a pair directory", () => {
+test("a graph that clones nothing may not name a pair directory", async () => {
   const one = { ...raw, workflows: { only: raw.workflows.create } };
   expect(() => config.parse({ ...one, webp_plugin: false })).toThrow("pair names a second directory");
 });
-test("a file whose workflows offer prompt help must say what the enhancer does", () => {
+test("a file whose workflows offer prompt help must say what the enhancer does", async () => {
   const { suggest_text: _dropped, ...rest } = raw;
   expect(() => config.parse(rest)).toThrow("A workflow offers prompt help, so suggest_text must say what it does");
 });
-test("a file that offers no prompt help may leave the instruction set out", () => {
+test("a file that offers no prompt help may leave the instruction set out", async () => {
   const { suggest_text: _dropped, ...rest } = raw;
   const off = (route: typeof raw.workflows.create) => ({ ...route, suggest: false });
   expect(() =>
@@ -440,7 +440,7 @@ test("a graph with no clone posts the single file it exported", async () => {
   }
 });
 
-test("the answer a step presents as the one on offer is the one the workflow carries", () => {
+test("the answer a step presents as the one on offer is the one the workflow carries", async () => {
   const c = config.parse(raw);
   const steps = Object.fromEntries(c.workflows.create!.steps.map((step) => [step.name, step])) as Record<
     string,
@@ -457,7 +457,7 @@ test("the answer a step presents as the one on offer is the one the workflow car
   expect(isOffered(steps.aspect!, "16:9 (Wallpaper)")).toBe(false);
 });
 
-test("a default stated as the value the graph saves is resolved to the label it offers", () => {
+test("a default stated as the value the graph saves is resolved to the label it offers", async () => {
   const stated = (def: string) => ({
     ...raw,
     workflows: {
@@ -476,7 +476,7 @@ test("a default stated as the value the graph saves is resolved to the label it 
   expect(config.safeParse(stated("tallest landscape")).success).toBe(false);
 });
 
-test("a condition stated as a graph value is resolved to the label an answer stores", () => {
+test("a condition stated as a graph value is resolved to the label an answer stores", async () => {
   const c = config.parse(raw);
   expect(c.workflows.create!.steps[2]!.when).toEqual({ step: "extra", is: "Yes" });
   expect(stepsFor(c.workflows.create!, {}).map((s) => s.name)).toEqual([
@@ -496,7 +496,7 @@ test("a condition stated as a graph value is resolved to the label an answer sto
     expect(config.safeParse({ ...raw, workflows: { ...raw.workflows, create: { ...raw.workflows.create, steps: [raw.workflows.create.steps[0]!, raw.workflows.create.steps[1]!, change] } } }).success).toBe(false);
 });
 
-test("the wizard, the answers and the workflow each stay inside what the app YAML declared", () => {
+test("the wizard, the answers and the workflow each stay inside what the app YAML declared", async () => {
   const comfyDir = mkdtempSync(join(tmpdir(), "wish-comfy-"));
   writeFileSync(join(comfyDir, "gen.json"), JSON.stringify(doc));
   const c = config.parse({ ...raw, comfy_dir: comfyDir });
@@ -578,7 +578,7 @@ test("each /wish restates then asks only the open questions, and confirm sends o
   const asks: string[] = [];
   const instructions: (string | undefined)[] = [];
   let suggested = "add the hour";
-  const bot = wish(
+  const bot = await wish(
     c,
     dir,
     client,
@@ -793,7 +793,7 @@ test("each /wish restates then asks only the open questions, and confirm sends o
 
 // A wish app with its own private state and its own ComfyUI tree, and a fake
 // advisor that always routes to the workflow it is told about.
-function standup(route = "create", deferral?: "starting" | "decoding", suggest = "", stray?: string) {
+async function standup(route = "create", deferral?: "starting" | "decoding", suggest = "", stray?: string) {
   const dir = mkdtempSync(join(tmpdir(), "wish-"));
   const comfyDir = mkdtempSync(join(tmpdir(), "wish-comfy-"));
   for (const name of ["out", "pre", "input/persephone"]) mkdirSync(join(comfyDir, name), { recursive: true });
@@ -803,7 +803,7 @@ function standup(route = "create", deferral?: "starting" | "decoding", suggest =
   const { client, hit, posted, p, modals } = fixture();
   const comfy = fakeComfy(comfyDir, "2233445566", "pre", true, stray);
   const c = config.parse({ ...raw, comfy_dir: comfyDir, comfy_url: comfy.url });
-  const bot = wish(
+  const bot = await wish(
     c,
     dir,
     client,
@@ -847,7 +847,7 @@ function standup(route = "create", deferral?: "starting" | "decoding", suggest =
 
 // The wording sent twice, then every question create asks: two buttons, the
 // saved seed, and a typed description. A wish is left at the confirm button.
-async function asked(w: ReturnType<typeof standup>) {
+async function asked(w: Awaited<ReturnType<typeof standup>>) {
   const { bot, hit, q, p } = w;
   for (let n = 0; n < 2; n++) await bot.handle(hit("wish", { prompt: asking }));
   let t = q.active(p)!;
@@ -865,7 +865,7 @@ async function asked(w: ReturnType<typeof standup>) {
 // after the last render: neither is turned away, both are announced at once, and each
 // is told once, in their own words, that the machine is on its way.
 test("a machine that is not free yet reassures instead of refusing", async () => {
-  const w = standup("create", "starting");
+  const w = await standup("create", "starting");
   const { bot, hit, q, posted, p } = w;
   try {
     await asked(w); // one person parked at the Done button
@@ -902,7 +902,7 @@ test("a machine that is not free yet reassures instead of refusing", async () =>
 });
 
 test("choosing a default answers a question without writing a value, and a typed answer is recorded", async () => {
-  const w = standup();
+  const w = await standup();
   const { bot, hit, q, p } = w;
   try {
     for (let n = 0; n < 2; n++) await bot.handle(hit("wish", { prompt: asking }));
@@ -933,7 +933,7 @@ test("choosing a default answers a question without writing a value, and a typed
 });
 
 test("a file an earlier run left in the catch directory is never claimed by this one", async () => {
-  const w = standup();
+  const w = await standup();
   const { bot, hit, q, p, comfyDir, dir } = w;
   try {
     writeFileSync(join(comfyDir, "out", "1122334455.webp"), webp);
@@ -952,7 +952,7 @@ test("a file an earlier run left in the catch directory is never claimed by this
 });
 
 test("four wishes accepted inside the configured window refuse a fifth", async () => {
-  const w = standup();
+  const w = await standup();
   const { bot, hit, q, p } = w;
   try {
     for (let n = 0; n < 4; n++) {
@@ -975,7 +975,7 @@ test("cancelling while Basalt is being waited for never starts a render", async 
   const q = new Queue(dir);
   const { client, hit, p } = fixture();
   const c = config.parse({ ...raw, comfy_dir: comfyDir });
-  const bot = wish(
+  const bot = await wish(
     c,
     dir,
     client,
@@ -1024,7 +1024,7 @@ test("cancelling while Basalt is being waited for never starts a render", async 
 // wisher who would rather type has the command itself: while a typed question is the open one, the
 // words sent now are the answer, and the wording that already passed the gate is not restated.
 test("the words sent while a typed question is open answer that question", async () => {
-  const w = standup("create");
+  const w = await standup("create");
   const { bot, hit, q, p } = w;
   try {
     for (let n = 0; n < 2; n++) await bot.handle(hit("wish", { prompt: asking }));
@@ -1055,7 +1055,7 @@ test("the words sent while a typed question is open answer that question", async
   }
 });
 
-test("what reaches ComfyUI is the exported file with only the answered properties replaced", () => {
+test("what reaches ComfyUI is the exported file with only the answered properties replaced", async () => {
   const comfyDir = mkdtempSync(join(tmpdir(), "wish-comfy-"));
   writeFileSync(join(comfyDir, "gen.json"), JSON.stringify(doc));
   const c = config.parse({ ...raw, comfy_dir: comfyDir });
@@ -1087,7 +1087,7 @@ test("what reaches ComfyUI is the exported file with only the answered propertie
 // ComfyUI answers a graph naming a class it has not imported by dropping that output, executing the
 // rest, calling it success and saying why on its own console — which is how a wish ends up waiting
 // out its deadline over an empty catch directory while the custom nodes are still starting.
-test("a class the server has not loaded is named before anything is posted", () => {
+test("a class the server has not loaded is named before anything is posted", async () => {
   const comfyDir = mkdtempSync(join(tmpdir(), "wish-comfy-"));
   writeFileSync(join(comfyDir, "gen.json"), JSON.stringify(doc));
   const c = config.parse({ ...raw, comfy_dir: comfyDir });
@@ -1109,7 +1109,7 @@ test("a class the server has not loaded is named before anything is posted", () 
   expect(reason).toContain("custom nodes are still starting");
 });
 
-test("a saved editor document is refused by name, with the way to export it beside the reason", () => {
+test("a saved editor document is refused by name, with the way to export it beside the reason", async () => {
   const comfyDir = mkdtempSync(join(tmpdir(), "wish-comfy-"));
   writeFileSync(join(comfyDir, "gen.json"), JSON.stringify({ last_node_id: 9, nodes: [{ id: 4574, type: "PrimitiveStringMultiline" }], links: [] }));
   const c = config.parse({ ...raw, comfy_dir: comfyDir });
@@ -1124,7 +1124,7 @@ test("a saved editor document is refused by name, with the way to export it besi
 // only the button that opens the field is held to the width a button has. When that was not so, a wish
 // whose description question ran long crashed on the way to asking — a perfectly good workflow, and a
 // button that answered nothing.
-test("a typed question is not asked to fit inside a button", () => {
+test("a typed question is not asked to fit inside a button", async () => {
   const long = "Help Describe the Image you're Upscaling (Optional) (Use /wish again with the text, and then some more)";
   // The same question an operator wrote, in the place it really sits: nothing about the workflow
   // changes except the length of what it asks for.
@@ -1152,7 +1152,7 @@ test("a typed question is not asked to fit inside a button", () => {
 
 // What a workflow says out loud when its YAML says nothing about posts. An operator who writes none of
 // the three lines gets exactly what every wish said before any of this could be configured.
-test("a file that names no post texts gets the words every wish used to say", () => {
+test("a file that names no post texts gets the words every wish used to say", async () => {
   const quiet = {
     ...raw,
     workflows: Object.fromEntries(
@@ -1170,7 +1170,7 @@ test("a file that names no post texts gets the words every wish used to say", ()
 // the whole wish under the slash command. Now every way of settling it is a press, and the field opens
 // holding the wording on offer, so taking the rewrite is editing a sentence instead of copying one.
 test("the wording checkpoint settles on a press", async () => {
-  const w = standup("create", undefined, "add the hour");
+  const w = await standup("create", undefined, "add the hour");
   const { bot, hit, q, p, modals } = w;
   try {
     const first = await bot.handle(hit("wish", { prompt: asking }));
@@ -1217,7 +1217,7 @@ test("the wording checkpoint settles on a press", async () => {
 // how "it ran but nothing was posted" reads from the channel. The workflow's own line goes out
 // addressed, and the reason stays where the operator reads it: the log, and the row /status reads back.
 test("a wish that rendered nothing says so in the room", async () => {
-  const w = standup("create", undefined, "", "unrelated.png");
+  const w = await standup("create", undefined, "", "unrelated.png");
   const { bot, hit, q, p, posted } = w;
   try {
     const t = await asked(w);
@@ -1288,7 +1288,7 @@ test("a graph that exports nothing names the directory that stayed empty", async
 // `/limits` moves the line the counters count from, which is everything a reset has ever needed to be:
 // the person starts from zero at once, and not one wish, picture or `@id` is touched to do it.
 test("an admin clears somebody's usage without deleting a wish", async () => {
-  const w = standup();
+  const w = await standup();
   const { bot, hit, q, p } = w;
   try {
     const used: string[] = [];
@@ -1333,7 +1333,7 @@ test("a failure raised after the picture is posted leaves the delivered wish del
   const { client, posted, hit, p } = fixture();
   const comfy = fakeComfy(comfyDir, "1122334455");
   const c = config.parse({ ...raw, comfy_dir: comfyDir, comfy_url: comfy.url });
-  const bot = wish(
+  const bot = await wish(
     c,
     dir,
     client,

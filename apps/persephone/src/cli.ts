@@ -316,7 +316,7 @@ export async function main(argv: string[]) {
     throw new Error("Cannot read configuration file");
   }
   const settings = readSettings(raw);
-  if (Object.hasOwn(settings, "app")) return runApp(settings, dirname(path), command, names);
+  if (Object.hasOwn(settings, "app")) return runApp(settings, dirname(path), command, names, path);
   if (Object.hasOwn(settings, "services")) return runManifest(settings, path, command, names);
   const { profiles, omp, root = join(homedir(), ".local/state/persephone") } = parseProfiles(settings);
   await run(
@@ -359,7 +359,7 @@ async function runManifest(settings: Record<string, unknown>, file: string, comm
     if (Object.hasOwn(document, "services"))
       throw new Error(service.name + ": a manifest cannot list another manifest");
     if (Object.hasOwn(document, "app")) {
-      apps.push(await prepare(document, dirname(service.path), service.name));
+      apps.push(await prepare(document, dirname(service.path), service.name, service.path));
       continue;
     }
     const parsed = parseProfiles(document);

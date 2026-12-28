@@ -3,7 +3,9 @@ import { secret } from "./config.ts";
 
 type Schema<T> = {
   config: z.ZodType<T>;
-  start: (config: T, directory: string) => Promise<() => Promise<void>>;
+  // `file` is the config this app was validated from — the wish app hands its front end the very
+  // YAML the launcher read, so nothing about the running server is guessed from the directory.
+  start: (config: T, directory: string, file?: string) => Promise<() => Promise<void>>;
   check?: (config: T, directory: string) => void;
 };
 
@@ -23,6 +25,7 @@ export async function prepare(
   { app, ...fields }: Record<string, unknown>,
   directory: string,
   name: string,
+  file?: string,
 ): Promise<AppHandle> {
   const held = <T extends { token_env: string }>(mod: Schema<T>): AppHandle => {
     const result = mod.config.safeParse(fields);
@@ -39,7 +42,7 @@ export async function prepare(
         secret(config.token_env);
         mod.check?.(config, directory);
       },
-      start: () => mod.start(config, directory),
+      start: () => mod.start(config, directory, file),
     };
   };
   switch (app) {
@@ -61,10 +64,11 @@ export async function runApp(
   directory: string,
   command: string,
   names: string[],
+  file?: string,
 ) {
   if (names.length || !["list", "plan", "doctor", "serve"].includes(command))
     throw new Error("Use --config APP.yml list, plan, doctor or serve without profile names");
-  const service = await prepare(settings, directory, String(settings.app));
+  const service = await prepare(settings, directory, String(settings.app), file);
   if (command === "list" || command === "plan") return service.plan();
   if (command === "doctor") {
     service.doctor();
