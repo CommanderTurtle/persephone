@@ -121,7 +121,7 @@ export function unserve(
         lines
           .concat(
             "Status: " + t.status + (t.status === "queued" ? " (queue position " + await q.position(t) + ")" : "") +
-              " — the running wish server is rendering it; its result lands on the shelf, never in a channel.",
+              " — the running wish server is rendering it; its result lands on the shelf.",
             "",
             "Options: cancel",
           )
@@ -300,7 +300,7 @@ export function unserve(
       .join("\n\n");
     return (
       "This tool allows you to run ComfyUI generations that have been configured.\n" +
-      "Simply make a 'wish' with the single wish tool to continue. No overthinking needed.\n\n" +
+      "Simply make a 'wish' with the single wish tool to continue. No overthinking needed. Call a wait() once it's sent.\n\n" +
       "The user's configurations are (types of wishes available):\n\n" +
       wishes
     );
