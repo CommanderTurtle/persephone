@@ -348,7 +348,10 @@ identical to what the live process wrote, with two senders sharing the day, and 
 projection writes nothing. Per-turn sweeps carry a per-room in-memory watermark — the newest
 journal entry that room has already filed through — so a busy room never re-presents its whole
 window to the claim table each turn; the answer pairing still derives from the full TTL window,
-and a restart that loses the watermark only makes the next sweep redundant, never wrong. The
+and a restart that loses the watermark only makes the next sweep redundant, never wrong. Sweeps
+chain one at a time per store: a day file is fed by every conversation's sweep, and canonical
+order only guarantees byte-identity if two turns' appends cannot interleave — they cannot, and
+the same chain stops two sweeps of one room racing over the same scan. The
 `seen` claim table retired from the durable path with
 it: intake's journal claim is the only claim, and `seen.n` stays zero across intake and redelivery
 in the same test. The `logs` table remains where it earns its keep — the archive claim that keeps a

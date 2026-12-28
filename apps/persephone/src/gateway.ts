@@ -73,8 +73,9 @@ export class Gateway {
   private prepared = new Map<string, { m: Message; sender: string }>();
   // Per-room projection watermarks: the newest journal entry already swept for filing. In
   // memory only on purpose — a restart re-walks the TTL window once, and the archive's own
-  // claim makes the re-walk free.
+  // claim makes the re-walk free. Sweeps themselves chain onto this promise, one per store.
   private filed = new Map<string, number>();
+  private sweeping: Promise<void> = Promise.resolve();
   private pendingSenders = new Map<string, number>();
   private pendingTotal = 0;
   constructor(
@@ -424,12 +425,18 @@ export class Gateway {
   private projectRoom(key: string): Promise<void> {
     const ledger = this.ledger;
     if (!ledger) return Promise.resolve();
-    return ledger
-      .project(this.state, key, this.filed.get(key) ?? 0)
-      .then((swept) => {
+    // One sweep at a time per store: a day file is fed by every conversation, and canonical
+    // row order only means the rebuild matches the live bytes if appends cannot interleave —
+    // B's intake sweep racing A's delivery sweep would not. Chaining also stops two sweeps of
+    // one room from scanning the same journal twice and racing the claim table.
+    const step = this.sweeping
+      .then(async () => {
+        const swept = await ledger.project(this.state, key, this.filed.get(key) ?? 0);
         if (swept.after > (this.filed.get(key) ?? 0)) this.filed.set(key, swept.after);
       })
       .catch(() => {}); // the archive may lag; the next sweep or the startup catch-up files it
+    this.sweeping = step;
+    return step;
   }
 
   /**
