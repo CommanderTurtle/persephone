@@ -433,9 +433,9 @@ export class Ledger {
   }
 
   /** One archive line derivable from a ledger entry: the tuple `state.file` claims and writes. */
-  async rows(horizon = 0): Promise<ArchiveRow[]> {
+  async rows(horizon = 0, key?: string): Promise<ArchiveRow[]> {
     const out: ArchiveRow[] = [];
-    for (const conversationId of await this.roomIndex()) {
+    for (const conversationId of await this.roomIds(key)) {
       const conversation = await this.harness.conversation(conversationId, context);
       const asked = new Map<string, { room: string; id: string }>();
       let cursor: Cursor | undefined;
@@ -472,18 +472,26 @@ export class Ledger {
   /**
    * Bring the dated Markdown up to what the ledger has committed: every entry the archive has not
    * claimed yet lands through `state.file` — claim first, exactly as a live turn files it — so a
-   * half-filled archive is only filled, never doubled. While intake dual-writes, a run of this
-   * after `ready()` finds nothing to write; when that holds across restarts, the entries are the
-   * source and the `logs` claim table can retire.
+   * half-filled archive is only filled, never doubled. This is now the only filing path for
+   * ledger-backed turns: the question lands at intake, the answer at delivery, and each row is
+   * stamped with the entry's own commit time, so a rebuild from the journal is byte-identical to
+   * what the live process wrote. `key` narrows the sweep to one channel, which keeps the per-turn
+   * calls cheap; without it, every room catches up at once.
    */
-  async project(state: State): Promise<{ written: number; present: number }> {
+  async project(state: State, key?: string): Promise<{ written: number; present: number }> {
     if (!state.log || !state.ttl) return { written: 0, present: 0 };
     let written = 0;
     let present = 0;
-    for (const row of await this.rows(Date.now() - state.ttl))
+    for (const row of await this.rows(Date.now() - state.ttl, key))
       if (state.file(row.room, row.id, row.at, row.author, row.body)) written++;
       else present++;
     return { written, present };
+  }
+
+  private async roomIds(key?: string): Promise<ConversationId[]> {
+    if (key === undefined) return await this.roomIndex();
+    const conversationId = await this.roomId(key);
+    return conversationId === undefined ? [] : [conversationId];
   }
 
   /** Every channel conversation the ledger has ever created. */

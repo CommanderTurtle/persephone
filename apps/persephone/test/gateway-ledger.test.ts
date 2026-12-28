@@ -73,7 +73,7 @@ test("ledger intake answers once and no-ops on redelivery", async () => {
   await drain(ledger);
   expect(h.sent).toEqual(["reply hello"]); // redelivery: no task, no second answer
   const seen = h.state.db.prepare("select count(*) n from seen").get() as { n: number };
-  expect(seen.n).toBe(1); // dual-write keeps the rollback path warm
+  expect(seen.n).toBe(0); // durable mode claims from the journal alone; the seen table stays empty
   await ledger.close();
   h.cleanup();
 });
@@ -87,7 +87,7 @@ test("the archive is a projection: deleting it and projecting rebuilds every ent
   await drain(ledger);
   const rows = await ledger.rows(Date.now() - 86_400_000);
   expect(rows.map((row) => [row.room, row.id, row.author])).toEqual([["R", "7", "u1"], ["R", "a7", "assistant"]]);
-  // The live dual-write already claimed these ids in this store: projecting fills, never doubles.
+  // The live filing already claimed these ids in this store: projecting fills, never doubles.
   const same = await ledger.project(h.state);
   expect([same.written, same.present]).toEqual([0, 2]);
   // A brand-new store holds no claims and no Markdown: the entries alone rebuild the archive.
@@ -100,6 +100,12 @@ test("the archive is a projection: deleting it and projecting rebuilds every ent
   const text = readFileSync(join(rebuilt.dir, "archive", "R", day), "utf8");
   expect(text).toContain(" · u1 · 7\nhello");
   expect(text).toContain(" · assistant · a7\nreply hello");
+  // Byte-stable catch-up: the live process filed from these same entries, so the rebuild is not
+  // merely equivalent to what it wrote — it is the same bytes, stamp for stamp.
+  const liveDay = readdirSync(join(h.state.dir, "archive", "R"))[0]!;
+  expect(readFileSync(join(rebuilt.dir, "archive", "R", day), "utf8")).toBe(
+    readFileSync(join(h.state.dir, "archive", "R", liveDay), "utf8"),
+  );
   rebuilt.close();
   rmSync(fresh, { recursive: true, force: true });
   await ledger.close();

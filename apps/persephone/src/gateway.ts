@@ -165,7 +165,11 @@ export class Gateway {
       if (this.pendingTotal >= 64 || (this.pendingSenders.get(m.sender) ?? 0) >= 4) return;
       const taskId = await this.ledger.intake(this.ledgerKey(m), this.claimId(m), ledgerize(m));
       if (taskId === null) return; // replayed backlog: claimed, entered, and answered already
-      this.state.claim(m); // dual-write while rollback paths still read the seen table
+      // The journal is the only claim now, and the question files from its own entry — stamped
+      // by the commit, not a second clock — before the task runs, so the room's history is
+      // already whole when the next message asks about it. A lost filing lands on the next
+      // projection; none of this may hold up admission.
+      void this.ledger.project(this.state, this.ledgerKey(m)).catch(() => {});
       this.awaiting.set(this.claimId(m), { m, sender: m.sender });
       this.pendingTotal++;
       this.pendingSenders.set(m.sender, (this.pendingSenders.get(m.sender) ?? 0) + 1);
@@ -302,8 +306,10 @@ export class Gateway {
         : effective?.messaging
           ? session(this.state.db, effective, m, original)
           : undefined;
-      // Backfill is prompt context, not part of the author's current archive entry.
-      this.state.record({ ...m, text: original });
+      // Backfill is prompt context, not part of the author's current archive entry. Durable mode
+      // files the question from its ledger entry at intake; filing it here too would race the
+      // journal's stamp, so this direct path is only the queue path's writer.
+      if (!this.ledger) this.state.record({ ...m, text: original });
       const result: { text: string; media?: Media; recovered?: boolean; session?: string } = typeof cfg === "string"
         ? { text: cfg }
         : await this.run(
@@ -428,7 +434,9 @@ export class Gateway {
         const delivery = AbortSignal.any([this.stop.signal, signal, AbortSignal.timeout(60000)]);
         try {
           if (text) await this.send(m, text, delivery);
-          this.state.record(m, text); // dual-write until the archive projects from ledger entries
+          // The answer files from its committed entry: same stamp a rebuild from the journal
+          // would write, so catch-up is byte-identical, never an echo with a new clock.
+          void this.ledger?.project(this.state, this.ledgerKey(m)).catch(() => {});
         } finally {
           const left = (this.pendingSenders.get(ready?.sender ?? m.sender) ?? 1) - 1;
           this.pendingSenders.set(ready?.sender ?? m.sender, left > 0 ? left : 0);
@@ -519,8 +527,11 @@ export class Gateway {
         ? (m: Message) => {
             if (scope.aborted || m.direct || m.addressed || !admitted(this.p, { ...m, addressed: true })) return;
             if (this.state.blocked(m)) return;
-            if (this.ledger) void this.ledger.fileObserved(this.ledgerKey(m), this.claimId(m), ledgerize(m))
-              .then((filed) => filed && this.state.record(m));
+            const key = this.ledgerKey(m);
+            if (this.ledger)
+              void this.ledger
+                .fileObserved(key, this.claimId(m), ledgerize(m))
+                .then(async (filed) => filed && (await this.ledger!.project(this.state, key).catch(() => {})));
             else this.state.record(m);
           }
         : undefined;
