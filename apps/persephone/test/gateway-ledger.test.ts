@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { config, type Public } from "../src/config.ts";
+import { config, type Board, type Public } from "../src/config.ts";
 import { State } from "../src/state.ts";
 import { Gateway } from "../src/gateway.ts";
 import { Ledger } from "../src/dura.ts";
@@ -53,13 +53,74 @@ function conversationKey() {
   return JSON.stringify(["G", "R", "", "u1"]);
 }
 
-async function drain(ledger: Ledger) {
+async function drain(ledger: Ledger, roomKey = key) {
   for (let i = 0; i < 4000; i++) {
-    if ((await ledger.liveRuns(key)).length === 0) return;
+    if ((await ledger.liveRuns(roomKey)).length === 0) return;
     await Bun.sleep(5);
   }
   throw new Error("ledger did not drain");
 }
+
+test("a discussions poller replaying one GraphQL comment answers once, ids and all", async () => {
+  // The GraphQL connector re-presents fresh comments every poll; the ledger claim, not a
+  // seen table, is what keeps that replay from billing OMP twice. The room key is read back
+  // from the ledger itself — the gateway's scope derivation, not the test's.
+  const path = mkdtempSync(join(tmpdir(), "gw-disc-"));
+  const sent: string[] = [];
+  const io: Transport = { listen: async () => {}, send: async (_m, text) => void sent.push(text) };
+  const board = config.parse({
+    profiles: [
+      {
+        id: "widget",
+        kind: "discussions",
+        repo: "Acme/widget",
+        tree: path,
+        login: "helper",
+        tokenEnv: "WIDGET_TOKEN",
+        pollSeconds: 15,
+        reply: true,
+      },
+    ],
+  }).profiles[0] as Board;
+  const state = new State(path, board);
+  try {
+    const gateway = new Gateway(board, io, state, async (m) => ({ text: "answered " + m.text }), async () => "");
+    const ledger = await Ledger.open(state.dir, gateway.runners());
+    gateway.attachLedger(ledger);
+    await ledger.ready();
+    const comment = (): Message => ({
+      id: "MDEwOklzc3VlQ29tbWVudDEyMw==", // a real GraphQL node id shape: long, mixed case, punctuation
+      room: "Acme/widget",
+      guild: "github.com",
+      sender: "helper-fan",
+      text: "How do I run the tests?",
+      thread: "D_kwDOABC",
+      direct: false,
+      addressed: true,
+    });
+    expect(await gateway.receive(comment())).toBe(true);
+    const [roomKey] = Object.keys(await ledger.rooms());
+    expect(roomKey).toBeDefined();
+    await drain(ledger, roomKey!);
+    expect(sent).toEqual(["answered How do I run the tests?"]);
+    expect(await gateway.receive(comment())).toBeFalsy(); // the next poll: claimed, no task, no answer
+    await drain(ledger, roomKey!);
+    expect(sent).toEqual(["answered How do I run the tests?"]);
+    const page = await ledger.window(roomKey!);
+    expect(page.entries.map((e) => e.kind)).toEqual(["gw.inbound", "gw.outbound"]);
+    // Archive rows derive regardless of profile kind; the oversized GraphQL id yields to the
+    // external claim id, which is what a fileable archive would key on.
+    const rows = await ledger.rows(0);
+    // Rows land under the thread — the top-level comment is the room a discussion reply belongs
+    // to, exactly as a Discord thread is for the gateway.
+    expect(rows.map((r) => [r.room, r.author])).toEqual([["D_kwDOABC", "helper-fan"], ["D_kwDOABC", "assistant"]]);
+    expect(rows[0]!.id).not.toBe("MDEwOklzc3VlQ29tbWVudDEyMw==");
+    await ledger.close();
+  } finally {
+    state.close();
+    rmSync(path, { recursive: true, force: true });
+  }
+});
 
 test("ledger intake answers once and no-ops on redelivery", async () => {
   const h = harness(async (m) => ({ text: "reply " + m.text }));

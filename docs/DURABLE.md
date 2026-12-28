@@ -363,3 +363,30 @@ imports the SDK). Reopen the decision when one of two needs is real: the gateway
 operator box (a second Chord host, Postgres storage, driver role handed over), or the GPU box
 starts claiming from the same journal the gateway serves — at which point the sockets keep readers
 unmoved and only the driver moves.
+
+## 11. Where the task graphs actually belong (2026-12-28)
+
+The wish spine already showed the shape of durable task graphs — checkpointed phases, waiting
+children, a recovery that never re-bills — so §5's "later" asked to give the same shape to `runRobo`
+and the Discussions profile. Checked against the code, each one already has it, in the right place:
+
+- **Discussions** is a gateway profile: `serve` attaches a ledger to it like every other, and the
+  GraphQL poller re-presenting a fresh comment every cycle is just another redelivery. The journal
+  claim admits it once — no seen table, no lost turns across a restart, one `addDiscussionComment`
+  — with one task per requested reply: inbound claim, OMP turn, committed answer, delivered post.
+  The thread's top-level comment is the room, exactly as a Discord thread is, and oversized GraphQL
+  node ids yield to the external claim id in derived archive rows. `gateway-ledger.test.ts` pins the
+  poller replay end to end. CI waits and human approvals do not exist in this flow: the profile
+  reads discussions and posts comments, nothing else.
+- **roboomp** carries its own state machine. `runRobo` composes a manifest and supervises one
+  container; the PR-per-job tracking, CI polling, and approval gates live inside OMP's roboomp
+  agent, where the GitHub events are. Re-expressing those as tasks on a persephone ledger would
+  copy upstream state into a second repository of drift — the exact pair this port deleted from
+  messages and wishes. The compose manifest is regenerated and served on stdin every start, so a
+  restart is already the recovery: idempotent bring-up of a container whose restart policy covers
+  the gaps. The machine-wide render door and the profile's own supervision predate the port and
+  are untouched.
+
+The task-graph work is therefore closed where it was real — one task per wish, one per message, one
+per discussion reply, each surviving a crash without re-billing — and deliberately not done where
+it would duplicate a state machine that another process owns.
