@@ -18,9 +18,9 @@ const raw = {
   comfy_dir: "comfy",
   output: "out",
   supervisor: {
-    basalt_pane: "basalt",
+    llm_pane: "basalt",
     comfy_pane: "comfy",
-    basalt_command: ["bin/basalt"],
+    llm_command: ["bin/basalt"],
     comfy_command: ["uv", "run", "main.py"],
   },
   categories: [{ id: "imagine", criteria: "a picture asked for in words" }],

@@ -82,15 +82,15 @@ type Read = (
 
 // Direct IPv4 only: no proxy, redirects, URL credentials or unbounded replies.
 const read: Read = async (config, path, signal) => {
-  const key = config.basalt_api_key_env ? process.env[config.basalt_api_key_env] : undefined;
-  if (config.basalt_api_key_env && !key) return null;
+  const key = config.llm_api_key_env ? process.env[config.llm_api_key_env] : undefined;
+  if (config.llm_api_key_env && !key) return null;
   return new Promise((resolve, reject) => {
     const req = request(
       {
         method: "GET",
         agent: false,
         hostname: "127.0.0.1",
-        port: config.basalt_port,
+        port: config.llm_port,
         path,
         signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]),
         headers: { accept: "application/json", ...(key && { authorization: "Bearer " + key }) },

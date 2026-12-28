@@ -126,7 +126,7 @@ export function handoff(
     }
     throw new Error(
       "Wish timed out waiting for the " +
-        (role === "basalt" ? config.basalt_pane : config.comfy_pane) +
+        (role === "basalt" ? config.llm_pane : config.comfy_pane) +
         " pane to " +
         (started ? "start" : "stop") +
         (last ? "; it last read: " + ((last as Error).message ?? last) : "; it never changed"),
@@ -169,14 +169,14 @@ export function handoff(
           if (comfy.job) await transition("comfy", pending.comfy, false);
         }
       }
-      if (basaltTaken) holdBasalt(config.basalt_ready_seconds, state);
+      if (basaltTaken) holdBasalt(config.llm_ready_seconds, state);
       else {
         const basalt = current("basalt", pending.basalt);
         requireSafe(!basalt.job, "the basalt pane is serving " + basalt.job + " where the record expects it stopped");
         journal.save({ ...pending, phase: "restart-basalt" });
         io.send("basalt", basalt);
         await transition("basalt", basalt, true);
-        holdBasalt(config.basalt_ready_seconds, state);
+        holdBasalt(config.llm_ready_seconds, state);
       }
     }
     journal.save(null);
@@ -216,7 +216,7 @@ export function handoff(
     try {
       io.send("basalt", basalt);
       await transition("basalt", basalt, false, signal);
-      await io.wait(ms(config.basalt_stop_seconds), signal);
+      await io.wait(ms(config.llm_stop_seconds), signal);
       signal.throwIfAborted();
       requireSafe(!current("comfy", comfy).job, "the comfy pane started on its own before the handoff could");
       journal.save({ ...pending, phase: "start-comfy", comfy });

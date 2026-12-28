@@ -51,9 +51,9 @@ const raw = {
   channels: ["40"],
   advisor: { config: "messaging-example.yaml", profile: "lounge" },
   supervisor: {
-    basalt_pane: "basalt",
+    llm_pane: "basalt",
     comfy_pane: "comfy",
-    basalt_command: ["bin/basalt", "serve", "--config", "basalt-config.json"],
+    llm_command: ["bin/basalt", "serve", "--config", "basalt-config.json"],
     comfy_command: ["uv", "run", "main.py"],
   },
   comfy_dir: ".",

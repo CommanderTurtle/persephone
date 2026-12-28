@@ -131,7 +131,7 @@ function literalCommand(argv: string[]) {
 
 export function keys(config: SupervisorConfig, role: Role, pane: string, interrupt: boolean) {
   if (interrupt) return ["send-keys", "-t", pane, "C-c"];
-  const command = role === "basalt" ? config.basalt_command : config.comfy_command;
+  const command = role === "basalt" ? config.llm_command : config.comfy_command;
   return ["send-keys", "-t", pane, "-l", literalCommand(command), ";", "send-keys", "-t", pane, "Enter"];
 }
 
@@ -156,7 +156,7 @@ export function panes(config: SupervisorConfig, comfyDir: string) {
     check(/^%\d+$/.test(id), "No pane named " + name + " — start the service pane the config names");
     return id;
   }
-  const paneTarget = (role: Role) => resolve(role === "basalt" ? config.basalt_pane : config.comfy_pane);
+  const paneTarget = (role: Role) => resolve(role === "basalt" ? config.llm_pane : config.comfy_pane);
   function inspect(role: Role, verifyPort = false): Pane {
     const pane = paneTarget(role);
     let metadata = tmux("display-message", "-p", "-t", pane, format);
@@ -177,7 +177,7 @@ export function panes(config: SupervisorConfig, comfyDir: string) {
       );
     const id = shell.id + ":" + Bun.hash(shell.cwd).toString(16);
     if (shell.foreground === pid) {
-      check(!verifyPort, "pane " + pane + " is idle at a shell, so it cannot be serving port " + config.basalt_port);
+      check(!verifyPort, "pane " + pane + " is idle at a shell, so it cannot be serving port " + config.llm_port);
       return { shell: id, job: null };
     }
     // Between one look and the next the job can die: ComfyUI interrupted during its imports exits
@@ -189,10 +189,10 @@ export function panes(config: SupervisorConfig, comfyDir: string) {
     try {
       child = proc(shell.foreground);
     } catch {
-      check(!verifyPort, "pane " + pane + "'s job has exited without serving port " + config.basalt_port);
+      check(!verifyPort, "pane " + pane + "'s job has exited without serving port " + config.llm_port);
       return { shell: id, job: null };
     }
-    const command = role === "basalt" ? config.basalt_command : config.comfy_command;
+    const command = role === "basalt" ? config.llm_command : config.comfy_command;
     const executable = basename(command[0]!);
     const python = /^python(?:\d+(?:\.\d+)*)?$/.test(child.executable);
     check(
@@ -240,8 +240,8 @@ export function panes(config: SupervisorConfig, comfyDir: string) {
     }
     if (verifyPort)
       check(
-        ownsListener(shell.foreground, config.basalt_port),
-        "basalt_port " + config.basalt_port + " is not held by pane " + pane + "'s own process",
+        ownsListener(shell.foreground, config.llm_port),
+        "llm_port " + config.llm_port + " is not held by pane " + pane + "'s own process",
       );
     return { shell: id, job: child.id };
   }

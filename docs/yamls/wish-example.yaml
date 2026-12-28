@@ -106,17 +106,17 @@ busy_starting: "Basalt is still starting back up. No worries, it'll try again in
 # Two dedicated tmux panes, addressed by name and resolved again for every action.
 # Every delay belongs to the service it waits for. See supervisor/README.md.
 supervisor:
-  basalt_pane: basalt
+  llm_pane: basalt
   comfy_pane: comfy
-  basalt_command: [bin/basalt, serve, --config, basalt-config.json]
+  llm_command: [bin/basalt, serve, --config, basalt-config.json]
   comfy_command: [uv, run, main.py]
-  basalt_port: 8000
+  llm_port: 8000
   # Only when Basalt serves with an API key: names the variable holding it.
-  # basalt_api_key_env: BASALT_API_KEY
-  basalt_stop_seconds: 5
+  # llm_api_key_env: BASALT_API_KEY
+  llm_stop_seconds: 5
   comfy_start_seconds: 5
   comfy_stop_seconds: 2
-  basalt_ready_seconds: 25
+  llm_ready_seconds: 25
   deadline_seconds: 150
   retry_seconds: 120
   starting_retry_seconds: 60 # Basalt not answering yet: it reloads in seconds

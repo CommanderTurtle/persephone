@@ -9,15 +9,15 @@ import { exclusive, type Checkpoint } from "./state.ts";
 import { keys, matchesComfy, ownsListener, shellPid, Unreadable, type Pane, type Role } from "./tmux.ts";
 
 const config = supervisorSchema.parse({
-  basalt_pane: "%1",
+  llm_pane: "%1",
   comfy_pane: "%2",
-  basalt_command: ["bin/basalt", "serve", "--config", "server.json"],
+  llm_command: ["bin/basalt", "serve", "--config", "server.json"],
   comfy_command: ["uv", "run", "main.py"],
 });
 
 test("configuration accepts only fixed distinct targets and single-line argv", () => {
   expect(config.comfy_stop_seconds).toBe(2);
-  expect(config.basalt_ready_seconds).toBe(25);
+  expect(config.llm_ready_seconds).toBe(25);
   expect(config.retry_seconds).toBe(120);
   expect(config.starting_retry_seconds).toBe(60);
   // A pane may be named the way an operator would type it.
@@ -27,12 +27,12 @@ test("configuration accepts only fixed distinct targets and single-line argv", (
     { comfy_pane: "here:1!!" },
     { comfy_command: "typed as string" },
     { comfy_command: ["omp"] },
-    { basalt_command: ["serve", "file\nnext"] },
-    { basalt_command: ["bin", "\x03"] },
+    { llm_command: ["serve", "file\nnext"] },
+    { llm_command: ["bin", "\x03"] },
     { comfy_stop_seconds: -1 },
     { deadline_seconds: 0 },
-    { basalt_port: 65536 },
-    { basalt_api_key_env: "A;B" },
+    { llm_port: 65536 },
+    { llm_api_key_env: "A;B" },
   ])
     expect(supervisorSchema.safeParse({ ...config, ...change }).success).toBe(false);
 });
@@ -52,7 +52,7 @@ test("the fixed send-keys forms are one gentle Ctrl+C or literal shell-quoted op
     "%2",
     "Enter",
   ]);
-  expect(keys({ ...config, basalt_command: ["bin", "a'b", "$(noop)"] }, "basalt", "%1", false)[4]).toBe(
+  expect(keys({ ...config, llm_command: ["bin", "a'b", "$(noop)"] }, "basalt", "%1", false)[4]).toBe(
     "'bin' 'a'\\''b' '$(noop)'",
   );
 });
@@ -159,7 +159,7 @@ test("loopback probe issues only GETs, short-circuits on redirects and never fol
     },
   });
   try {
-    const local = { ...config, basalt_port: fakeServer.port! };
+    const local = { ...config, llm_port: fakeServer.port! };
     const signal = new AbortController().signal;
     expect(await idle(local, signal)).toBe(true);
     redirect = true;
