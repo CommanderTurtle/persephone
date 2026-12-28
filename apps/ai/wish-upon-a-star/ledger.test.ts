@@ -39,6 +39,7 @@ const raw = {
 };
 
 const p = { user: "1", guild: "7", channel: "40" };
+const p2 = { user: "2", guild: "7", channel: "40" };
 
 type Spine = {
   dir: string;
@@ -237,6 +238,38 @@ test("cancel stops a wish mid-flight and the claim outlives the process", async 
     expect(live.filter((run) => run.externalId === draft.id).length).toBe(0);
     expect((await settled(s.q, draft.id)).status).toBe("cancelled");
     expect(s.rendered()).toBe(0); // the GPU was never reached, so nothing was spent
+    // The slot stays spent: like the queue's SQL, which counts every submitted wish that did
+    // not fail, a cancelled wish — one with no failed outcome — still consumed the week.
+    expect(await s.q.weekly(p, "create")).toBe(1);
+  } finally {
+    await s.stop();
+  }
+});
+
+test("position counts every wisher ahead, not just one's own line", async () => {
+  // Both renders wait at the GPU door, so both wishes are verifiably in flight at once —
+  // the machine-wide line the queue prints is pinned against the task graph, not a row.
+  const s = await spine({ holdRender: true });
+  try {
+    const a = await s.q.create(p, { prompt: "first up", policy: policyOf(s.c) });
+    await s.q.submit(a, "create", 5);
+    // A sits at the GPU door, task live: the exact moment the queue would print a line.
+    for (let ms = 0; ; ms += 25) {
+      const live = await s.ledger.live(wishKey(p));
+      if (live.some((r) => r.externalId === a.id && r.kind === "running")) break;
+      if (ms > 5000) throw new Error("A never reached the GPU door");
+      await Bun.sleep(25);
+    }
+    const b = await s.q.create(p2, { prompt: "second up", policy: policyOf(s.c) });
+    const sb = await s.q.submit(b, "create", 5);
+    expect(sb.status).toBe("queued");
+    // B stands behind A's running task in the machine-wide line — its own room has nothing
+    // ahead of it. The queue's position counts every live wish, whoever posted it.
+    expect(await s.q.position(b)).toBe(2);
+    expect(await s.q.position(a)).toBe(1);
+    s.release(); // one shared gate: both renders walk through together
+    await settled(s.q, a.id);
+    await settled(s.q, b.id);
   } finally {
     await s.stop();
   }
@@ -284,6 +317,8 @@ test("the transcript route answers over the socket in pages a curl can walk", as
     const next = await (await transcriptRoute(s.ledger, new URL("http://unserve/transcript?room=" + encodeURIComponent(wishKey(p)) + "&cursor=" + first.cursor))).json();
     expect(next.entries.map((e: { kind: string }) => e.kind)).toEqual(["gw.outbound"]);
     expect(next.cursor).toBeUndefined(); // the tail answers without a next — nothing more to fetch
+    const junk = await (await transcriptRoute(s.ledger, new URL("http://unserve/transcript?room=" + encodeURIComponent(wishKey(p)) + "&limit=abc"))).json();
+    expect(junk.entries.length).toBe(2); // a nonsense limit defaults; the room still answers whole
     expect((await transcriptRoute(s.ledger, new URL("http://unserve/transcript?room=x&cursor=not-base64!!"))).status).toBe(400);
   } finally {
     await s.stop();

@@ -11,7 +11,6 @@
  * files, deliver posts the picture (or the failure line). `say` is the one door to the room, so
  * a Discord render and a local `mcp:` render run the identical task with only that door changed.
  */
-import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import {
@@ -61,8 +60,6 @@ const draftOf = (env: WishEnvelope): Draft => {
 // the preview document's revision at intake, the base every later stage counts up from.
 const envelope = (p: Person, id: string, body: Draft & { code?: number }): WishBody =>
   ({ ...body, id, user: p.user, guild: p.guild, channel: p.channel }) as WishBody;
-
-const newWishId = () => randomBytes(8).toString("hex");
 
 /** The one door to the room: a Discord publish, or the local front end's shelf statement. */
 export type Say = (
@@ -180,22 +177,31 @@ export function ledgerRunners(
  * parameter lists the rooms; a room answers one cursor-paged page, oldest first, and the
  * returned cursor (opaque base64url, round-tripped untouched) continues exactly where this page
  * stopped. A reader that polls, drifts, and re-reads from its last cursor gets the gap filled —
- * the journal is the buffer, and nothing per-viewer is kept anywhere.
+ * the journal is the buffer, and nothing per-viewer is kept anywhere. Rooms are append-only and
+ * never fork, so a gap-filled replay is the whole story, not one branch of it. Only the cursor
+ * decode answers 400: ledger or storage faults reject upward into a plain 500, never a falsely
+ * accused client token.
  */
 export async function transcriptRoute(ledger: WishLedger, url: URL): Promise<Response> {
   const room = url.searchParams.get("room");
   if (!room) return Response.json({ rooms: Object.keys(await ledger.rooms()) });
-  const cursor = url.searchParams.get("cursor");
-  let page;
-  try {
-    page = await ledger.window(
-      room,
-      cursor ? (JSON.parse(Buffer.from(cursor, "base64url").toString()) as never) : undefined,
-      Number(url.searchParams.get("limit") ?? "100"),
-    );
-  } catch {
-    return new Response("bad cursor", { status: 400 });
+  const asked = Number(url.searchParams.get("limit") ?? "100");
+  const limit = Number.isInteger(asked) && asked >= 1 ? Math.min(asked, 500) : 100;
+  const raw = url.searchParams.get("cursor");
+  let cursor: never | undefined;
+  if (raw !== null) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(Buffer.from(raw, "base64url").toString());
+    } catch {
+      return new Response("bad cursor", { status: 400 });
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return new Response("bad cursor", { status: 400 });
+    }
+    cursor = parsed as never;
   }
+  const page = await ledger.window(room, cursor, limit);
   return Response.json({
     room,
     entries: page.entries,
@@ -508,4 +514,3 @@ export class LedgerWish implements WishStore {
 }
 
 // `WishStore` itself lives beside the queue it describes, in `../shared/queue.ts`.
-export type { WishStore };

@@ -583,8 +583,6 @@ export const wording = (d: Draft) =>
     .filter(Boolean)
     .join("\n");
 
-
-
 // The questions still worth asking, given what has already been answered or left as-is.
 export const openSteps = (t: Ticket, route: Workflow) => {
   const options = t.body.options ?? {},

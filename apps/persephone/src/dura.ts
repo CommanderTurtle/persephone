@@ -196,6 +196,24 @@ export function ompSessionText(dir: string, uuid: string): string | undefined {
  * One ledger is one SQLite file (`gw.sqlite`) with one writer; the single-process `serve` model
  * already matches that. A second `Ledger.open` on a live directory throws rather than racing.
  */
+// One page of a conversation, oldest first, from an opaque cursor — the single copy both
+// ledgers share, so the live view can never drift from the archive projection's mapping.
+// A nonsense limit degrades to the default instead of poisoning the scan.
+async function pageWindow(
+  harness: Harness,
+  conversationId: ConversationId,
+  cursor?: Cursor,
+  limit = 100,
+): Promise<EntryWindow> {
+  const size = Math.max(1, Math.min(Math.trunc(limit) || 100, 500));
+  const channel = await harness.conversation(conversationId, context);
+  const page = await channel!.entries({ order: "ascending" }, size, cursor, context);
+  return {
+    entries: page.items.map((entry) => ({ id: Number(entry.id), kind: entry.kind, data: entry.data ?? null })),
+    ...(page.next === undefined || page.next === null ? {} : { cursor: page.next }),
+  };
+}
+
 export class Ledger {
   private constructor(
     private readonly harness: Harness,
@@ -400,12 +418,7 @@ export class Ledger {
   async window(key: string, cursor?: Cursor, limit = 100): Promise<EntryWindow> {
     const conversationId = await this.roomId(key);
     if (conversationId === undefined) return { entries: [] };
-    const channel = await this.harness.conversation(conversationId, context);
-    const page = await channel!.entries({ order: "ascending" }, Math.max(1, Math.min(Math.trunc(limit), 500)), cursor, context);
-    return {
-      entries: page.items.map((entry) => ({ id: Number(entry.id), kind: entry.kind, data: entry.data ?? null })),
-      ...(page.next === undefined || page.next === null ? {} : { cursor: page.next }),
-    };
+    return await pageWindow(this.harness, conversationId, cursor, limit);
   }
 
   /** One archive line derivable from a ledger entry: the tuple `state.file` claims and writes. */
@@ -934,12 +947,7 @@ export class WishLedger {
   async window(key: string, cursor?: Cursor, limit = 100): Promise<EntryWindow> {
     const conversationId = await this.roomId(key);
     if (conversationId === undefined) return { entries: [] };
-    const channel = await this.harness.conversation(conversationId, context);
-    const page = await channel!.entries({ order: "ascending" }, Math.max(1, Math.min(Math.trunc(limit), 500)), cursor, context);
-    return {
-      entries: page.items.map((entry) => ({ id: Number(entry.id), kind: entry.kind, data: entry.data ?? null })),
-      ...(page.next === undefined || page.next === null ? {} : { cursor: page.next }),
-    };
+    return await pageWindow(this.harness, conversationId, cursor, limit);
   }
 
   /**

@@ -120,7 +120,12 @@ test("the channel window pages from a cursor and refills what a disconnected pol
   const rest = await ledger.window("channel-W", first.cursor);
   expect(rest.entries.map((entry) => entry.kind)).toEqual(["gw.outbound", "gw.inbound", "gw.outbound"]);
   // The cursor from the tail is absent, not empty: a reader stops when there is nothing to fetch.
-  expect((await ledger.window("channel-W", undefined, 50)).entries.length).toBe(4);
+  const full = await ledger.window("channel-W", undefined, 500);
+  expect(full.entries.length).toBe(4);
+  // The seam and the projection agree: what the live view pages is exactly what the archive reads.
+  expect(full.entries.map((entry) => entry.kind)).toEqual(
+    (await ledger.history("channel-W")).map((entry) => entry.kind),
+  );
   await ledger.close();
 });
 
