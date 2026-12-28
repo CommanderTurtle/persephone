@@ -33,6 +33,7 @@ import {
   type Reply,
 } from "../shared/discord.ts";
 import { Notice, Queue, tag, validatePrompt, type Draft, type Person, type Ticket } from "../shared/queue.ts";
+import type { Message } from "../../persephone/src/platform.ts";
 import {
   config,
   isadmin,
@@ -53,7 +54,6 @@ export { config };
 // Nothing in this file names a question, a label or a value. The app YAML
 // declares the steps and their meanings; these handlers only ever ask the next
 // one that is still open, then confirm what was answered.
-const roll = () => String(Math.floor(Math.random() * 2 ** 53));
 const code = (t: Ticket) => t.id + "." + t.rev;
 // Two kinds, and only two: a route that binds `input` is img2img, one that binds none is
 // text2img. Nothing here knows what a graph does — an operator can wire any workflow they
@@ -137,22 +137,13 @@ export function wish(
   advisor: Pick<Advisor, "review" | "gate" | "enhance" | "close">,
   superviseJob = supervise,
 ) {
-  const policy = createHash("sha256").update(JSON.stringify(c.workflows)).digest("hex");
-  // One workflow means nothing to choose: the wording goes straight to it, and the router's own
-  // question is never asked.
-  const only = Object.keys(c.workflows).length === 1 ? Object.keys(c.workflows)[0]! : undefined;
-  const router = only ? undefined : routerOf(c);
+  const policy = policyOf(c);
   q.onDiscard = (body) => discardUpload(dir, body.input);
   // A wish that survived the last process has no worker now: it would answer every /wish with
   // "already queued" forever. Clear it, and say so, before anyone can press anything.
   const left = q.abandon();
   if (left) console.log("wish: cleared " + left + " wish" + (left === 1 ? "" : "es") + " left open by an earlier run.");
   let waiting: { id: string; cancel: AbortController } | undefined;
-
-  const wording = (d: Draft) =>
-    [d.prompt, d.route ? "workflow: " + d.route : "", ...Object.entries(d.options ?? {}).map(([n, v]) => n + ": " + v)]
-      .filter(Boolean)
-      .join("\n");
 
   // What is known so far, plus the image a workflow that takes one would really use, so a
   // wrong attachment is obvious before anything is spent on it.
@@ -168,11 +159,7 @@ export function wish(
     return view;
   }
 
-  const answered = (t: Ticket, route: Workflow) => {
-    const options = t.body.options ?? {},
-      done = new Set(t.body.done ?? []);
-    return stepsFor(route, options).filter((s) => !(s.name in options) && !done.has(s.name));
-  };
+  const answered = openSteps;
 
   // The first dialog, for a workflow that offers prompt help: the wisher's own wording and the
   // enhancer's rewrite, each in its own multiline block, above the instruction to send it again. One
@@ -271,53 +258,12 @@ export function wish(
     return { ...view, components: [...rows, ...givingUp(now)] };
   }
 
-  function chosen(t: Ticket, step: Step, value: string) {
-    if (!value) return "";
-    if (step.kind === "choice") {
-      const picked = step.choices[Number(value)];
-      if (!picked) throw new Notice("That option is no longer offered.");
-      return picked.label;
-    }
-    if (step.kind === "seed") {
-      const seed = Number(value);
-      if (!Number.isSafeInteger(seed) || seed < 0) throw new Notice("That is not a seed.");
-      return value;
-    }
-    // A typed answer is bounded by the `/wish` option's own cap, not by the modal's: Discord
-    // refuses a text input longer than 4000, which is `modalOf`'s business alone.
-    return value.slice(0, 6000);
-  }
-
-  // Record one answer. An answer that switches a conditional branch off also
-  // drops whatever was answered inside it.
   function record(t: Ticket, step: Step, value: string) {
-    const route = t.body.route ? c.workflows[t.body.route] : undefined;
-    if (!route) throw new Notice("This draft has no workflow yet.");
-    if (t.body.stage !== "wizard") throw new Notice("Nothing is open to answer yet. Settle the wording above first.");
-    const options = { ...t.body.options };
-    const answer = chosen(t, step, value);
-    if (answer) options[step.name] = answer;
-    else delete options[step.name];
-    // Choosing the default answers the question without writing anything; an
-    // answer that switches a conditional branch off also drops whatever was
-    // answered, or defaulted, inside it.
-    const done = new Set(t.body.done ?? []);
-    done.delete(step.name);
-    if (!answer) done.add(step.name);
-    for (const other of route.steps) {
-      if (other.when?.step !== step.name || options[step.name] === stored(other.when.is)) continue;
-      delete options[other.name];
-      done.delete(other.name);
-    }
-    return q.edit(t, { ...t.body, options, done: [...done], stage: "wizard" });
+    return recordAnswer(c, q, t, step, value);
   }
 
-  // Whatever wording wins the checkpoint becomes the wish: the questions open from it, and only
-  // wording the gate had not already seen needs a fresh look, which `confirm` asks for.
   function adopted(t: Ticket, prompt: string) {
-    if (t.body.stage !== "restatement") throw new Notice("Nothing is waiting to be restated.");
-    const { suggestion, ...body } = t.body;
-    return q.edit(t, { ...body, prompt, stage: "wizard" });
+    return q.edit(t, adoptedBody(t, prompt));
   }
 
   const stepOf = (t: Ticket, name: string) => {
@@ -326,47 +272,8 @@ export function wish(
     return step;
   };
 
-  // Gate the wording and choose the workflow in one look. Where the workflow offers prompt help, the
-  // enhancer then runs as its own turn on the plain route; the wisher sending the wording a second
-  // time is the checkpoint before any question is asked.
   async function settle(i: ChatInputCommandInteraction, t: Ticket, restated: boolean) {
-    const msg = question(i, wording(t.body));
-    const { category } = await advisor.review(msg, undefined, signal, router);
-    const route = category ? workflowOf(c, category) : only;
-    // A category the operator wrote but no workflow claimed is a legitimate answer with nowhere to
-    // go: say which one, and let the wisher rephrase or the operator add the key.
-    if (!route) throw new Notice(`Nothing claims the “${category}” category, so no workflow answers it.`);
-    // Settle both directions here, before a single question is asked. Either
-    // mismatch would otherwise only fail after the GPU has been handed over.
-    if (img2img(c.workflows[route]!) !== !!t.body.input)
-      throw new Notice(
-        t.body.input
-          ? "That workflow is text2img: it takes no image of yours. Cancel, then send the wording without it."
-          : "That workflow is img2img: attach an image or name a previous wish with @id.",
-      );
-    const { suggestion, ...body } = t.body;
-    // Recording the prompt here is what lets the button later be answered at once:
-    // answering a question or rolling a seed changes the wording, but nothing that
-    // the gate did not already see. Only `/append` rewrites this field.
-    const gated = t.body.prompt;
-    // A workflow that offers no prompt help has no wording to settle: the gate and
-    // the type gate were its whole first pass, so the menu opens now, with the image
-    // the chosen workflow was handed already in view.
-    if (restated || !c.workflows[route]!.suggest) return ask(q.edit(t, { ...body, route, stage: "wizard", gated }));
-    // The enhancer's own turn: the advisor's plain route, no tools, and no second look at a gate
-    // this wording already passed. An empty answer is the model having nothing to add — the dialog
-    // then carries the wisher's wording alone, which is what they sent, and no sentence is invented
-    // about it.
-    const rewritten = (await advisor.enhance(msg, c.suggest_text!, signal)).trim();
-    return ask(
-      q.edit(t, {
-        ...body,
-        route,
-        stage: "restatement",
-        gated,
-        ...(rewritten ? { suggestion: rewritten } : {}),
-      }),
-    );
+    return ask(q.edit(t, await settleDraft(c, advisor, question(i, wording(t.body)), t, restated, signal)));
   }
 
   async function opened(i: ChatInputCommandInteraction) {
@@ -413,17 +320,7 @@ export function wish(
   }
 
   async function confirm(i: Hit, t: Ticket) {
-    const route = t.body.route ? c.workflows[t.body.route] : undefined;
-    if (!route) throw new Notice("This draft has no workflow yet.");
-    if (answered(t, route).length) throw new Notice("Answer the open question first.");
-    if (c.rate && q.recent(person(i), c.rate.minutes) >= c.rate.max_per_window)
-      throw new Notice(`No more than ${c.rate.max_per_window} wishes per ${c.rate.minutes} minutes.`);
-    // The wording was gated when it was settled, so pressing this is answered at
-    // once. Only wording appended since that look needs the gate to read it again.
-    // Wording appended since the last look needs the gate's judgement, and nothing else: no
-    // suggestion was asked for, and no enhancer turn should be spent on one.
-    if (t.body.gated !== t.body.prompt) await advisor.gate(question(i, wording(t.body)), signal);
-    outputOf(c);
+    const route = await confirmReady(c, q, person(i), advisor, question(i, wording(t.body)), t, signal);
     const submitted = q.submit(t, t.body.route!, route.weekly);
     try {
       await publish(client, t, c.channels, { content: "<@" + t.user + "> " + route.post.start });
@@ -642,6 +539,138 @@ export function wish(
       advisor.close();
     },
   };
+}
+
+// ---- dialog rules shared with the MCP front end (mcp/core.ts) -----------------
+// The order of operations, not the buttons. What the bot's controls record and what the MCP tool
+// offers run through these same functions: a wish is gated, routed, restated, asked, answered and
+// confirmed exactly once no matter which front end pressed it. Everything Discord-shaped stays
+// above; everything here is pure.
+
+export const roll = () => String(Math.floor(Math.random() * 2 ** 53));
+
+// Everything a wish says about itself so far — the wording, the workflow it settled on, and each
+// answer in the order it was given. This is the text the gate and the router read.
+export const wording = (d: Draft) =>
+  [d.prompt, d.route ? "workflow: " + d.route : "", ...Object.entries(d.options ?? {}).map(([n, v]) => n + ": " + v)]
+    .filter(Boolean)
+    .join("\n");
+
+// The answers must have been asked under this file: a draft whose YAML changed underneath it is no
+// longer current, exactly as if its question had been deleted.
+export const policyOf = (c: Settings) => createHash("sha256").update(JSON.stringify(c.workflows)).digest("hex");
+
+// The questions still worth asking, given what has already been answered or left as-is.
+export const openSteps = (t: Ticket, route: Workflow) => {
+  const options = t.body.options ?? {},
+    done = new Set(t.body.done ?? []);
+  return stepsFor(route, options).filter((s) => !(s.name in options) && !done.has(s.name));
+};
+
+// The answer a control carries: a choice is stored as the label the wisher pressed, a seed must be
+// a real seed, and a typed answer is bounded by the `/wish` option's own cap, not by the modal's.
+export function chosenValue(step: Step, value: string) {
+  if (!value) return "";
+  if (step.kind === "choice") {
+    const picked = step.choices[Number(value)];
+    if (!picked) throw new Notice("That option is no longer offered.");
+    return picked.label;
+  }
+  if (step.kind === "seed") {
+    const seed = Number(value);
+    if (!Number.isSafeInteger(seed) || seed < 0) throw new Notice("That is not a seed.");
+    return value;
+  }
+  return value.slice(0, 6000);
+}
+
+// Record one answer: choosing the workflow's own default answers the question without writing
+// anything, and an answer that switches a conditional branch off drops whatever was answered,
+// or defaulted, inside it.
+export function recordAnswer(c: Settings, q: Queue, t: Ticket, step: Step, value: string) {
+  const route = t.body.route ? c.workflows[t.body.route] : undefined;
+  if (!route) throw new Notice("This draft has no workflow yet.");
+  if (t.body.stage !== "wizard") throw new Notice("Nothing is open to answer yet. Settle the wording above first.");
+  const options = { ...t.body.options };
+  const answer = chosenValue(step, value);
+  if (answer) options[step.name] = answer;
+  else delete options[step.name];
+  const done = new Set(t.body.done ?? []);
+  done.delete(step.name);
+  if (!answer) done.add(step.name);
+  for (const other of route.steps) {
+    if (other.when?.step !== step.name || options[step.name] === stored(other.when.is)) continue;
+    delete options[other.name];
+    done.delete(other.name);
+  }
+  return q.edit(t, { ...t.body, options, done: [...done], stage: "wizard" });
+}
+
+// Whatever wording wins the checkpoint becomes the wish: the questions open from it.
+export function adoptedBody(t: Ticket, prompt: string): Draft {
+  if (t.body.stage !== "restatement") throw new Notice("Nothing is waiting to be restated.");
+  const { suggestion, ...body } = t.body;
+  return { ...body, prompt, stage: "wizard" };
+}
+
+// Gate the wording and choose the workflow in one look — the same Jev calls a channel wish makes.
+// Where the workflow offers prompt help, the enhancer then runs as its own turn on the plain route;
+// the wisher sending the wording a second time is the checkpoint before any question is asked.
+// A category the operator wrote but no workflow claimed is a legitimate answer with nowhere to go,
+// and both image mismatches settle here, before a single question — or GPU second — is spent.
+export async function settleDraft(
+  c: Settings,
+  advisor: Pick<Advisor, "review" | "enhance">,
+  msg: Message,
+  t: Ticket,
+  restated: boolean,
+  signal: AbortSignal,
+): Promise<Draft> {
+  const only = Object.keys(c.workflows).length === 1 ? Object.keys(c.workflows)[0]! : undefined;
+  const { category } = await advisor.review(msg, undefined, signal, only ? undefined : routerOf(c));
+  const route = category ? workflowOf(c, category) : only;
+  if (!route) throw new Notice(`Nothing claims the “${category}” category, so no workflow answers it.`);
+  if (img2img(c.workflows[route]!) !== !!t.body.input)
+    throw new Notice(
+      t.body.input
+        ? "That workflow is text2img: it takes no image of yours. Cancel, then send the wording without it."
+        : "That workflow is img2img: attach an image or name a previous wish with @id.",
+    );
+  const { suggestion, ...body } = t.body;
+  // Recording the prompt here is what lets the checkpoint be accepted at once: answering a question
+  // or rolling a seed changes the wording, but nothing that the gate did not already see.
+  const gated = t.body.prompt;
+  // A workflow that offers no prompt help has no wording to settle: the gate and the type gate were
+  // its whole first pass, so the menu opens now, with the image the workflow was handed in view.
+  if (restated || !c.workflows[route]!.suggest) return { ...body, route, stage: "wizard", gated };
+  // The enhancer's own turn: the advisor's plain route, no tools, and no second look at a gate this
+  // wording already passed. An empty answer is the model having nothing to add — the wisher's own
+  // wording stands alone then, and no sentence is invented about it.
+  const rewritten = (await advisor.enhance(msg, c.suggest_text!, signal)).trim();
+  return { ...body, route, stage: "restatement", gated, ...(rewritten ? { suggestion: rewritten } : {}) };
+}
+
+// Everything Done must pass before the wish is queued: every question answered, the sender's rate
+// window free, a fresh gate look only for wording the gate has not read — no suggestion and no
+// enhancer turn is spent on one — and the watched output directories real. The announcement and
+// the queue entry that follow are the front end's own.
+export async function confirmReady(
+  c: Settings,
+  q: Queue,
+  who: Person,
+  advisor: Pick<Advisor, "gate">,
+  msg: Message,
+  t: Ticket,
+  signal: AbortSignal,
+) {
+  const route = t.body.route ? c.workflows[t.body.route] : undefined;
+  if (!route) throw new Notice("This draft has no workflow yet.");
+  if (openSteps(t, route).length) throw new Notice("Answer the open question first.");
+  if (c.rate && q.recent(who, c.rate.minutes) >= c.rate.max_per_window)
+    throw new Notice(`No more than ${c.rate.max_per_window} wishes per ${c.rate.minutes} minutes.`);
+  if (t.body.gated !== t.body.prompt) await advisor.gate(msg, signal);
+  outputOf(c);
+  return route;
 }
 
 export async function start(cfg: Settings, directory: string) {

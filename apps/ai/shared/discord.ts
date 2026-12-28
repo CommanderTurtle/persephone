@@ -152,6 +152,10 @@ export function edit(i: Hit, t: Ticket, queue: Queue, queued = false) {
   return queue.edit(t, { ...body, prompt: suggestion });
 }
 export async function publish(client: Client, t: Ticket, channels: string[], payload: MessageCreateOptions) {
+  // The MCP front end delivers from the shelf: a wish addressed to a synthetic `mcp:` channel is
+  // queued, rendered, tagged and counted exactly like a channel wish — it is simply nobody's post.
+  // The outputs row still lands when the row moves to `sent`, so its `@id` tags just like any other.
+  if (t.channel.startsWith("mcp:")) return undefined;
   const channel = await client.channels.fetch(t.channel);
   if (!channel?.isSendable() || !("guildId" in channel) || channel.guildId !== t.guild)
     throw new Error("Original destination unavailable");

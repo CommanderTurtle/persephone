@@ -52,6 +52,35 @@ export function validatePrompt(text: string) {
 }
 
 // A single writer owns the queue. Versions bind each Discord action to the exact
+// The ledger's shape, set once per shelf. The journal and the wait come first: WAL, and a
+// five-second busy_timeout instead of an instant busy error, because a second process — a front
+// end attaching to a running server, a restart that has not finished releasing the file, a
+// `doctor` run against a live shelf — shares this ledger through the journal, not through an
+// exclusive lock. `locking_mode` stays NORMAL: EXCLUSIVE pins the file to the process that last
+// touched it, which is the single-process model, not this shared one.
+const openSchema = (db: Database) => {
+  for (const statement of [
+    "PRAGMA secure_delete=ON",
+    "PRAGMA busy_timeout=5000",
+    "PRAGMA journal_mode=WAL",
+    "BEGIN EXCLUSIVE",
+    `CREATE TABLE IF NOT EXISTS jobs(
+      id TEXT PRIMARY KEY, user TEXT, guild TEXT, channel TEXT, rev INTEGER, body TEXT,
+      route TEXT, status TEXT, created INTEGER, submitted INTEGER, notified INTEGER DEFAULT 0,
+      error TEXT)`,
+    "CREATE UNIQUE INDEX IF NOT EXISTS drafts ON jobs(user,guild,channel) WHERE status='draft'",
+    "CREATE INDEX IF NOT EXISTS slots ON jobs(user,route,submitted)",
+    "CREATE INDEX IF NOT EXISTS pending ON jobs(status,submitted)",
+    "CREATE TABLE IF NOT EXISTS outputs(id TEXT PRIMARY KEY, guild TEXT NOT NULL, channel TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS identity(singleton INTEGER PRIMARY KEY CHECK(singleton=1), bot TEXT, guild TEXT, app TEXT)",
+    // An admin's `/limits` never deletes anything: it moves this line, and every counter below
+    // counts wishes submitted after it. Somebody's usage reads zero at once, and every row,
+    // their posted wishes and their `@id` tags stay on disk exactly as they were.
+    "CREATE TABLE IF NOT EXISTS resets(user TEXT NOT NULL, guild TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(user,guild))",
+    "COMMIT",
+  ])
+    db.run(statement);
+};
 // private preview; long-running gate and upload calls never hold a transaction.
 export class Queue {
   readonly db: Database;
@@ -62,33 +91,27 @@ export class Queue {
     if (info && (!info.isFile() || info.nlink !== 1)) throw new Error("Unsafe queue file");
     const db = (this.db = new Database(path, { create: true, strict: true }));
     try {
-      for (const statement of [
-        "PRAGMA locking_mode=EXCLUSIVE",
-        "PRAGMA secure_delete=ON",
-        // A second process reaching for the same file — a restart that has not finished releasing
-        // it, or a `doctor` run against a live shelf — is waited out instead of being turned away
-        // with a busy error on the way in, which is how a question comes to hang half answered.
-        "PRAGMA busy_timeout=5000",
-        // The crash-safe journal: killed halfway through a write, the ledger is still readable on
-        // the next start, which is the moment a left-behind wish has to be found and named.
-        "PRAGMA journal_mode=WAL",
-        "BEGIN EXCLUSIVE",
-        `CREATE TABLE IF NOT EXISTS jobs(
-          id TEXT PRIMARY KEY, user TEXT, guild TEXT, channel TEXT, rev INTEGER, body TEXT,
-          route TEXT, status TEXT, created INTEGER, submitted INTEGER, notified INTEGER DEFAULT 0,
-          error TEXT)`,
-        "CREATE UNIQUE INDEX IF NOT EXISTS drafts ON jobs(user,guild,channel) WHERE status='draft'",
-        "CREATE INDEX IF NOT EXISTS slots ON jobs(user,route,submitted)",
-        "CREATE INDEX IF NOT EXISTS pending ON jobs(status,submitted)",
-        "CREATE TABLE IF NOT EXISTS outputs(id TEXT PRIMARY KEY, guild TEXT NOT NULL, channel TEXT NOT NULL)",
-        "CREATE TABLE IF NOT EXISTS identity(singleton INTEGER PRIMARY KEY CHECK(singleton=1), bot TEXT, guild TEXT, app TEXT)",
-        // An admin's `/limits` never deletes anything: it moves this line, and every counter below
-        // counts wishes submitted after it. Somebody's usage reads zero at once, and every row,
-        // their posted wishes and their `@id` tags stay on disk exactly as they were.
-        "CREATE TABLE IF NOT EXISTS resets(user TEXT NOT NULL, guild TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(user,guild))",
-        "COMMIT",
-      ])
-        db.run(statement);
+      // `BEGIN EXCLUSIVE` answers SQLITE_BUSY without consulting busy_timeout, and a live server
+      // takes its write lock in passing — short transactions, but real ones. The open block is
+      // idempotent, so the polite move is to wait that window out (up to five seconds, the same
+      // wait the pragmas promise) rather than treat a momentary lock as a broken shelf. The
+      // budget is one clock, not a count of tries: a single statement inside the block can sit
+      // in the busy handler for the full five seconds on its own.
+      const until = Date.now() + 5000;
+      for (;;) {
+        try {
+          openSchema(db);
+          break;
+        } catch (e) {
+          try {
+            db.run("ROLLBACK"); // a half-run block leaves its transaction open; undo before retrying
+          } catch {
+            /* nothing was begun */
+          }
+          if (Date.now() >= until || (e as { errno?: number })?.errno !== 5) throw e;
+          Bun.sleepSync(50);
+        }
+      }
       // A queue written before the reason column keeps its rows and gains the column.
       if (!db.query("SELECT 1 AS one FROM pragma_table_info('jobs') WHERE name='error'").get())
         db.run("ALTER TABLE jobs ADD COLUMN error TEXT");
@@ -120,10 +143,14 @@ export class Queue {
         "SELECT id, rev, body FROM jobs WHERE status IN ('draft','queued','running','sending','failed')",
       )
       .all();
+    // `immediate`: every ledger transaction is write-first. Deferred would let the read that opens a
+    // transaction take a WAL snapshot, and a commit by the other process since that snapshot answers
+    // the write with an instant SQLITE_BUSY that busy_timeout cannot wait out. Asking for the write
+    // lock up front makes every collision a plain wait behind the other process instead.
     this.db.transaction(() => {
       for (const { id, rev } of left)
         this.db.run("UPDATE jobs SET rev=rev+1,status='cancelled',notified=0,body='{}' WHERE id=? AND rev=?", [id, rev]);
-    })();
+    }).immediate();
     for (const { body } of left) this.onDiscard?.(JSON.parse(body));
     return left.length;
   }
@@ -211,7 +238,7 @@ export class Queue {
         );
       this.change(t, "route=?,submitted=?,status='queued',notified=0", [route, now]);
       return this.get(t.id);
-    })();
+    }).immediate();
   }
   private change(t: Ticket, sql: string, args: (string | number)[]) {
     const result = this.db.run("UPDATE jobs SET rev=rev+1," + sql + " WHERE id=? AND rev=? AND status=?", [
@@ -246,7 +273,7 @@ export class Queue {
       if (next === "sent" && t.body.policy)
         this.db.run("INSERT INTO outputs VALUES(?,?,?)", [t.id, t.guild, t.channel]);
       return this.get(t.id);
-    })();
+    }).immediate();
     if (clear) this.onDiscard?.(t.body);
     return result;
   }
