@@ -340,9 +340,16 @@ than re-rendering the turn over a transcript.
 The archive stopped being a second store. In durable mode filing happens only through
 `Ledger.project`: intake files the question from its own entry, delivery files the answer from the
 committed one, observed traffic files after `fileObserved`, and startup sweeps every room — each row
-stamped with the entry's commit time, never a second clock. The `gateway-ledger` test deletes the
-archive and rebuilds it from the journal, byte for byte identical to what the live process wrote,
-and a second projection writes nothing. The `seen` claim table retired from the durable path with
+stamped with the entry's commit time, never a second clock. Rows are emitted in canonical filing
+order — commit time, then room, then id — which is the order live filing appends in, so one day
+file fed by several senders' conversations still rebuilds in the same block positions. The
+`gateway-ledger` test deletes the archive and rebuilds it from the journal, byte for byte
+identical to what the live process wrote, with two senders sharing the day, and a second
+projection writes nothing. Per-turn sweeps carry a per-room in-memory watermark — the newest
+journal entry that room has already filed through — so a busy room never re-presents its whole
+window to the claim table each turn; the answer pairing still derives from the full TTL window,
+and a restart that loses the watermark only makes the next sweep redundant, never wrong. The
+`seen` claim table retired from the durable path with
 it: intake's journal claim is the only claim, and `seen.n` stays zero across intake and redelivery
 in the same test. The `logs` table remains where it earns its keep — the archive claim that keeps a
 reprojection from doubling Markdown written before the ledger existed — and rate/pairing state
@@ -389,4 +396,7 @@ and the Discussions profile. Checked against the code, each one already has it, 
 
 The task-graph work is therefore closed where it was real — one task per wish, one per message, one
 per discussion reply, each surviving a crash without re-billing — and deliberately not done where
-it would duplicate a state machine that another process owns.
+it would duplicate a state machine that another process owns. Reopen it on an operational trigger,
+in the spirit of the Chord entry above: the day Persephone itself tracks PR state — hosting a
+second roboomp host, or routing approvals through the gateway — not merely the day the shape looks
+elegant.

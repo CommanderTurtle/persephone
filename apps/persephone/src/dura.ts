@@ -85,6 +85,16 @@ type ChannelLedger = { claimed: Record<string, string>; last?: number; session?:
 /** One archive line derived from committed entries, in the exact tuple `state.file` accepts. */
 export type ArchiveRow = { room: string; id: string; at: number; author: string; body: string };
 
+// Canonical filing order: commit time, then room, then id. Live filing appends as arrivals
+// commit — the same order, conversation by conversation — so a from-empty rebuild lands every
+// block in the same position even when several senders share one day file.
+function compareRows(a: ArchiveRow, b: ArchiveRow): number {
+  return (
+    a.at - b.at ||
+    (a.room < b.room ? -1 : a.room > b.room ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  );
+}
+
 const Channel = defineDoc<ChannelLedger>({
   kind: "gw.channel",
   version: 1,
@@ -236,7 +246,7 @@ export async function transcriptRoute(ledger: TranscriptSource, url: URL): Promi
   const asked = Number(url.searchParams.get("limit") ?? "100");
   const limit = Number.isInteger(asked) && asked >= 1 ? Math.min(asked, 500) : 100;
   const raw = url.searchParams.get("cursor");
-  let cursor: never | undefined;
+  let cursor: Cursor | undefined;
   if (raw !== null) {
     let parsed: unknown;
     try {
@@ -247,7 +257,7 @@ export async function transcriptRoute(ledger: TranscriptSource, url: URL): Promi
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
       return new Response("bad cursor", { status: 400 });
     }
-    cursor = parsed as never;
+    cursor = parsed as Cursor;
   }
   const page = await ledger.window(room, cursor, limit);
   return Response.json({
@@ -482,9 +492,25 @@ export class Ledger {
     return await pageWindow(this.harness, conversationId, cursor, limit);
   }
 
-  /** One archive line derivable from a ledger entry: the tuple `state.file` claims and writes. */
+  /** One archive line derivable from a ledger entry, in canonical filing order. */
   async rows(horizon = 0, key?: string): Promise<ArchiveRow[]> {
+    const { rows } = await this.rowsFrom(horizon, key, 0);
+    return rows.sort(compareRows);
+  }
+
+  /**
+   * The derivation behind `rows`: the answer pairing needs the whole window in hand — answers
+   * pair with their question's entry, which may sit below any watermark — so `since` filters
+   * output by the row's source entry rather than skipping reads, and `after` reports the newest
+   * entry scanned so a caller can hand the watermark back on the next call.
+   */
+  private async rowsFrom(
+    horizon: number,
+    key: string | undefined,
+    since: number,
+  ): Promise<{ rows: ArchiveRow[]; after: number }> {
     const out: ArchiveRow[] = [];
+    let after = since;
     for (const conversationId of await this.roomIds(key)) {
       const conversation = await this.harness.conversation(conversationId, context);
       const asked = new Map<string, { room: string; id: string }>();
@@ -492,12 +518,15 @@ export class Ledger {
       for (;;) {
         const page = await conversation!.entries({ order: "ascending" }, 1000, cursor, context);
         for (const entry of page.items) {
+          const source = Number(entry.id);
+          if (source > after) after = source;
+          const fresh = source > since;
           if (entry.kind === "gw.inbound") {
             const data = entry.data as InboundData;
             const where = data.message.thread ?? data.message.room;
             const id = Archive.test(data.message.id) ? data.message.id : data.externalId;
             asked.set(data.externalId, { room: where, id });
-            if (data.at >= horizon)
+            if (fresh && data.at >= horizon)
               out.push({
                 room: where,
                 id,
@@ -508,7 +537,7 @@ export class Ledger {
           } else if (entry.kind === "gw.outbound") {
             const data = entry.data as OutboundData;
             const askedFor = asked.get(data.externalId);
-            if (askedFor && data.at >= horizon && data.answer.trim())
+            if (fresh && askedFor && data.at >= horizon && data.answer.trim())
               out.push({ room: askedFor.room, id: "a" + askedFor.id, at: data.at, author: "assistant", body: data.answer });
           }
         }
@@ -516,7 +545,7 @@ export class Ledger {
         if (cursor === undefined) break;
       }
     }
-    return out;
+    return { rows: out, after };
   }
 
   /**
@@ -528,14 +557,16 @@ export class Ledger {
    * what the live process wrote. `key` narrows the sweep to one channel, which keeps the per-turn
    * calls cheap; without it, every room catches up at once.
    */
-  async project(state: State, key?: string): Promise<{ written: number; present: number }> {
-    if (!state.log || !state.ttl) return { written: 0, present: 0 };
+  async project(state: State, key?: string, since = 0): Promise<{ written: number; present: number; after: number }> {
+    if (!state.log || !state.ttl) return { written: 0, present: 0, after: since };
+    const sweep = await this.rowsFrom(Date.now() - state.ttl, key, since);
+    sweep.rows.sort(compareRows);
     let written = 0;
     let present = 0;
-    for (const row of await this.rows(Date.now() - state.ttl, key))
+    for (const row of sweep.rows)
       if (state.file(row.room, row.id, row.at, row.author, row.body)) written++;
       else present++;
-    return { written, present };
+    return { written, present, after: sweep.after };
   }
 
   private async roomIds(key?: string): Promise<ConversationId[]> {

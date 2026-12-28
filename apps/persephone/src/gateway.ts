@@ -71,6 +71,10 @@ export class Gateway {
   // delivery should use. In-memory on purpose: a crash replays intake and re-prepares.
   private awaiting = new Map<string, { m: Message; sender: string }>();
   private prepared = new Map<string, { m: Message; sender: string }>();
+  // Per-room projection watermarks: the newest journal entry already swept for filing. In
+  // memory only on purpose — a restart re-walks the TTL window once, and the archive's own
+  // claim makes the re-walk free.
+  private filed = new Map<string, number>();
   private pendingSenders = new Map<string, number>();
   private pendingTotal = 0;
   constructor(
@@ -197,7 +201,7 @@ export class Gateway {
       // by the commit, not a second clock — before the task runs, so the room's history is
       // already whole when the next message asks about it. A lost filing lands on the next
       // projection; none of this may hold up admission.
-      void this.ledger.project(this.state, this.ledgerKey(m)).catch(() => {});
+      void this.projectRoom(this.ledgerKey(m));
       this.awaiting.set(this.claimId(m), { m, sender: m.sender });
       this.pendingTotal++;
       this.pendingSenders.set(m.sender, (this.pendingSenders.get(m.sender) ?? 0) + 1);
@@ -416,6 +420,18 @@ export class Gateway {
     }
   }
 
+  /** File one channel from its journal, advancing that room's watermark when the sweep lands. */
+  private projectRoom(key: string): Promise<void> {
+    const ledger = this.ledger;
+    if (!ledger) return Promise.resolve();
+    return ledger
+      .project(this.state, key, this.filed.get(key) ?? 0)
+      .then((swept) => {
+        if (swept.after > (this.filed.get(key) ?? 0)) this.filed.set(key, swept.after);
+      })
+      .catch(() => {}); // the archive may lag; the next sweep or the startup catch-up files it
+  }
+
   /**
    * The durable task's work, wired to `Ledger.open`: `turn` answers once (a resumed task probes
    * OMP's transcript first), `deliver` posts the committed text and may run again after a crash.
@@ -464,7 +480,7 @@ export class Gateway {
           if (text) await this.send(m, text, delivery);
           // The answer files from its committed entry: same stamp a rebuild from the journal
           // would write, so catch-up is byte-identical, never an echo with a new clock.
-          void this.ledger?.project(this.state, this.ledgerKey(m)).catch(() => {});
+          void this.projectRoom(this.ledgerKey(m));
         } finally {
           const left = (this.pendingSenders.get(ready?.sender ?? m.sender) ?? 1) - 1;
           this.pendingSenders.set(ready?.sender ?? m.sender, left > 0 ? left : 0);
@@ -562,7 +578,7 @@ export class Gateway {
             if (this.ledger)
               void this.ledger
                 .fileObserved(key, this.claimId(m), ledgerize(m))
-                .then(async (filed) => filed && (await this.ledger!.project(this.state, key).catch(() => {})));
+                .then(async (filed) => filed && (await this.projectRoom(key)));
             else this.state.record(m);
           }
         : undefined;

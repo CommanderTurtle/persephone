@@ -20,11 +20,11 @@ const pub = config.parse({
   }],
 }).profiles[0] as Public;
 
-const msg = (id: string, text = "hello"): Message => ({
+const msg = (id: string, text = "hello", sender = "u1"): Message => ({
   id,
   room: "R",
   guild: "G",
-  sender: "u1",
+  sender,
   text,
   direct: false,
   addressed: true,
@@ -163,12 +163,31 @@ test("the archive is a projection: deleting it and projecting rebuilds every ent
   expect(text).toContain(" · assistant · a7\nreply hello");
   // Byte-stable catch-up: the live process filed from these same entries, so the rebuild is not
   // merely equivalent to what it wrote — it is the same bytes, stamp for stamp.
-  const liveDay = readdirSync(join(h.state.dir, "archive", "R"))[0]!;
-  expect(readFileSync(join(rebuilt.dir, "archive", "R", day), "utf8")).toBe(
-    readFileSync(join(h.state.dir, "archive", "R", liveDay), "utf8"),
-  );
+  const liveFile = () => {
+    const dir = join(h.state.dir, "archive", "R");
+    return readFileSync(join(dir, readdirSync(dir)[0]!), "utf8");
+  };
+  expect(readFileSync(join(rebuilt.dir, "archive", "R", day), "utf8")).toBe(liveFile());
   rebuilt.close();
   rmSync(fresh, { recursive: true, force: true });
+  // Two senders share one day file, each fed by their own ledger conversation: live filing
+  // appends as arrivals commit, and the rebuild emits canonically — commit time, then room,
+  // then id — landing the same blocks in the same positions.
+  expect(await h.gateway.receive(msg("8", "second wake", "u2"))).toBe(true);
+  const u2 = Object.keys(await ledger.rooms()).find((k) => k.includes("u2"));
+  expect(u2).toBeDefined();
+  await drain(ledger, u2!);
+  const again = mkdtempSync(join(tmpdir(), "gw-proj2-"));
+  const third = new State(again, pub);
+  try {
+    expect((await ledger.project(third)).written).toBe(4); // both wakes and both answers, once each
+    const day2 = readdirSync(join(third.dir, "archive", "R"))[0]!;
+    expect(readFileSync(join(third.dir, "archive", "R", day2), "utf8")).toBe(liveFile());
+    expect((await ledger.project(third)).written).toBe(0);
+  } finally {
+    third.close();
+    rmSync(again, { recursive: true, force: true });
+  }
   await ledger.close();
   h.cleanup();
 });
