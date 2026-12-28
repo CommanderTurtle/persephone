@@ -23,7 +23,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { createRegistry, defineDoc, defineExtension, defineTask, Harness } from "@earendil-works/pi-durable";
-import type { ConversationId, Cursor, EntryId, Task, TaskId, Tx } from "@earendil-works/pi-durable";
+import type { ConversationId, Cursor, EntryId, JsonObject, Task, TaskId, Tx } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -101,6 +101,16 @@ const Rooms = defineDoc<{ rooms: Record<string, ConversationId> }>({
 
 type OutboundData = { externalId: string; at: number; answer: string; recovered: boolean; session?: string };
 type InboundData = { externalId: string; at: number; message: LedgerMessage };
+
+/** The channel conversation for a key, created in the same commit when the key is new. */
+async function roomFor(tx: Tx, root: ConversationId, key: string): Promise<ConversationId> {
+  const rooms = await tx.doc(Rooms, root);
+  const known = rooms.rooms[key];
+  if (known !== undefined) return known;
+  const created = await tx.createConversation({ ownership: { kind: "ownerless" } });
+  rooms.rooms[key] = created.id;
+  return created.id;
+}
 
 // The document objects handed out inside a commit are live overlays that settle with it; a
 // snapshot for use outside the commit must be a plain copy built while the commit is open.
@@ -366,13 +376,8 @@ export class Ledger {
   }
 
   /** The channel conversation for a key, created in the same commit when the key is new. */
-  private async roomFor(tx: Tx, key: string): Promise<ConversationId> {
-    const rooms = await tx.doc(Rooms, this.root);
-    const known = rooms.rooms[key];
-    if (known !== undefined) return known;
-    const created = await tx.createConversation({ ownership: { kind: "ownerless" } });
-    rooms.rooms[key] = created.id;
-    return created.id;
+  private roomFor(tx: Tx, key: string): Promise<ConversationId> {
+    return roomFor(tx, this.root, key);
   }
 
   /** The committed transcript of one channel, oldest first. */
@@ -489,8 +494,426 @@ export class Ledger {
     return stopped;
   }
 
-  /** Wait for one admitted message's answer; settles instantly for an already-finished run. */
+  /** Wait for one admitted message's answer; settles instantly for a finished run. */
   async waitFor(taskId: TaskId<RunResult>): Promise<RunResult | undefined> {
+    const settled = await this.harness.waitForTask(taskId, context);
+    const outcome = settled.state.outcome;
+    return outcome && outcome.status === "completed" ? outcome.result : undefined;
+  }
+}
+
+// ------------------------------------------------------------- the wish spine //
+
+/**
+ * The wish store on the same spine: one submitted wish is one claimed id, one `gw.inbound` entry
+ * and one chained task — `announce` posts the queued line, `render` is the GPU turn, `deliver`
+ * posts the picture or, for a local front end, states the shelf paths and lands the outputs row.
+ * The phase discipline is the messaging one: the outside world first, the commit second, claims
+ * as the idempotency probes. A crash between the render and its commit repeats the GPU work —
+ * the accepted cost, same as the old worker; a crash after it never re-bills, and a wish that
+ * finished while its process died lands its commits before new intake, because `ready()` runs
+ * first. The wizard state lives in the same document as the claims, so preview, confirm and
+ * redelivery can never disagree about which preview was live.
+ */
+
+/** A wish as the ledger stores it: the app's draft body, JSON-safe, no transport handles. */
+export type WishBody = JsonObject;
+
+/** What one render produced: the shelf names it left, and a note when it did not produce them. */
+export type WishResult = { files: string[]; note?: string; failed: boolean };
+
+export interface WishRunners {
+  /** The "queued · position N" line. May repeat after a crash, like the old notifier did. */
+  announce(body: WishBody, externalId: string, signal: AbortSignal): Promise<void>;
+  /** The GPU turn. Repeating it after a crash is the accepted cost; the model never is. */
+  render(body: WishBody, externalId: string, signal: AbortSignal): Promise<WishResult>;
+  /** The post — or the local front end's shelf statement. May repeat per answer. */
+  post(body: WishBody, result: WishResult, externalId: string, signal: AbortSignal): Promise<void>;
+}
+
+type WishInput = { externalId: string; body: WishBody; prev?: number };
+type WishCheckpoint =
+  | { phase: "admit" }
+  | { phase: "announce" }
+  | { phase: "render" }
+  | { phase: "deliver"; entry: number; files: string[]; note?: string; failed: boolean };
+type WishOutput = { externalId: string; at: number; files: string[]; note?: string; failed: boolean };
+
+/** Per-wisher ledger state: claims, the render chain's tail, and the live preview with its code. */
+type WishChannel = { claimed: Record<string, string>; last?: number; rev: number; preview?: WishBody };
+
+const Wishes = defineDoc<WishChannel>({
+  kind: "gw.wish",
+  version: 1,
+  scope: "conversation",
+  history: "rewindable",
+  checkpointWhen: () => false,
+  fork: "asOf",
+  initial: () => ({ claimed: {}, rev: 0 }),
+});
+
+function wishPlain(w: WishChannel): WishChannel {
+  return {
+    claimed: { ...w.claimed },
+    ...(w.last === undefined ? {} : { last: w.last }),
+    rev: w.rev,
+    // The document value is a live overlay, not clonable by structuredClone; the payload is JSON
+    // by contract, so the snapshot is a JSON round-trip — the same copy discipline `plain()` uses.
+    ...(w.preview === undefined ? {} : { preview: JSON.parse(JSON.stringify(w.preview)) as WishBody }),
+  };
+}
+
+function asWishOutput(data: unknown): WishOutput | undefined {
+  const d = data as WishOutput | undefined;
+  return d && Array.isArray(d.files) ? d : undefined;
+}
+
+export class WishLedger {
+  private constructor(
+    private readonly harness: Harness,
+    private readonly root: ConversationId,
+    private readonly wishRun: Task<WishInput, WishCheckpoint, WishResult, object>,
+  ) {}
+
+  /** Open the wish ledger and its run task for one wish store; nothing runs until `ready()`. */
+  static async open(dir: string, runners: WishRunners): Promise<WishLedger> {
+    const started: { ledger?: WishLedger } = {};
+
+    const WishRun = defineTask<WishInput, WishCheckpoint, WishResult>({
+      name: "gw.wish-run",
+      version: 1,
+      initial: () => ({ phase: "admit" }),
+      phases: {
+        // Render order: one GPU at a time, so each wish holds until its wisher store's previous
+        // render is terminal — the chain the single-worker loop gave, now written down.
+        admit: async (task, runtime, taskContext) => {
+          const previous = task.input.prev as TaskId<WishResult> | undefined;
+          if (previous !== undefined) {
+            const before = await runtime.getTask(previous, taskContext);
+            if (before && before.state.status !== "terminal") {
+              await runtime.commit(
+                () => ({ status: "waiting", checkpoint: { phase: "admit" }, on: [previous], policy: "allSettled" as const }),
+                taskContext,
+              );
+              return;
+            }
+          }
+          await runtime.commit(() => ({ status: "running", checkpoint: { phase: "announce" } }), taskContext);
+        },
+        // The queued line first. A crash between post and claim repeats it, which the notifier
+        // always allowed; a crash after it never posts twice on resume.
+        announce: async (task, runtime, taskContext) => {
+          const { externalId, body } = task.input;
+          const ledger = started.ledger!;
+          const state = await ledger.channel(task.conversationId);
+          if (!state.claimed[`${externalId}:announced`]) {
+            await runners.announce(body, externalId, runtime.signal);
+            await runtime.commit(async (tx) => {
+              const doc = await tx.doc(Wishes, task.conversationId);
+              doc.claimed[`${externalId}:announced`] = "a";
+              return { status: "running", checkpoint: { phase: "render" } };
+            }, taskContext);
+            return;
+          }
+          await runtime.commit(() => ({ status: "running", checkpoint: { phase: "render" } }), taskContext);
+        },
+        // The outside world first, the commit second: resuming re-runs the GPU, never the ledger.
+        render: async (task, runtime, taskContext) => {
+          const { externalId, body } = task.input;
+          const ledger = started.ledger!;
+          const state = await ledger.channel(task.conversationId);
+          const done = state.claimed[`${externalId}:rendered`];
+          if (done) {
+            const past = asWishOutput((await runtime.entry(Number(done.slice(2)) as unknown as EntryId, taskContext))?.data);
+            if (past) {
+              await runtime.commit(
+                () => ({
+                  status: "running",
+                  checkpoint: {
+                    phase: "deliver",
+                    entry: Number(done.slice(2)),
+                    files: past.files,
+                    ...(past.note === undefined ? {} : { note: past.note }),
+                    failed: past.failed,
+                  },
+                }),
+                taskContext,
+              );
+              return;
+            }
+          }
+          const result = await runners.render(body, externalId, runtime.signal);
+          await runtime.commit(
+            async (tx) => {
+              const record = await tx.appendEntry(task.conversationId, {
+                kind: "gw.outbound",
+                data: {
+                  externalId,
+                  at: Date.now(),
+                  files: result.files,
+                  ...(result.note === undefined ? {} : { note: result.note }),
+                  failed: result.failed,
+                } satisfies WishOutput,
+              });
+              const doc = await tx.doc(Wishes, task.conversationId);
+              doc.claimed[`${externalId}:rendered`] = "e:" + record.id;
+              return {
+                status: "running",
+                checkpoint: {
+                  phase: "deliver",
+                  entry: record.id,
+                  files: result.files,
+                  ...(result.note === undefined ? {} : { note: result.note }),
+                  failed: result.failed,
+                },
+              };
+            },
+            taskContext,
+          );
+        },
+        // Posting repeats are the accepted cost of a crash between commit and post; the GPU never is.
+        deliver: async (task, runtime, taskContext) => {
+          const checkpoint = task.state.checkpoint;
+          await runners.post(
+            task.input.body,
+            { files: checkpoint.files, ...(checkpoint.note === undefined ? {} : { note: checkpoint.note }), failed: checkpoint.failed },
+            task.input.externalId,
+            runtime.signal,
+          );
+          await runtime.commit(
+            async (tx) => {
+              const doc = await tx.doc(Wishes, task.conversationId);
+              doc.claimed[`${task.input.externalId}:delivered`] = "e:" + checkpoint.entry;
+              return {
+                status: "terminal",
+                outcome: {
+                  status: "completed",
+                  result: {
+                    files: checkpoint.files,
+                    ...(checkpoint.note === undefined ? {} : { note: checkpoint.note }),
+                    failed: checkpoint.failed,
+                  },
+                },
+              };
+            },
+            taskContext,
+          );
+        },
+      },
+      abort: async (_task, runtime, taskContext) => {
+        await runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), taskContext);
+      },
+    });
+
+    const registry = createRegistry();
+    registry.install(defineExtension({ name: "gw.wishes", tasks: [WishRun] }));
+    const harness = await Harness.open(await openNodeSqliteStorage(join(dir, "gw.sqlite")), { models: createModels(), registry }, context);
+    const ledger = new WishLedger(harness, (await harness.root(context)).id, WishRun);
+    started.ledger = ledger;
+    return ledger;
+  }
+
+  /** Re-run whatever the last process left mid-wish, landing its commits before new intake. */
+  async ready(): Promise<void> {
+    this.harness.resume();
+    await this.harness.waitForIdle(context);
+  }
+
+  async close(): Promise<void> {
+    await this.harness.close(context);
+  }
+
+  /** Committed state of one wisher conversation: claims, chain tail, and the live preview. */
+  async channel(conversationId: ConversationId): Promise<WishChannel> {
+    const conversation = await this.harness.conversation(this.root, context);
+    return await conversation!.commit(async (tx) => wishPlain(await tx.doc(Wishes, conversationId)), context);
+  }
+
+  async roomId(key: string): Promise<ConversationId | undefined> {
+    const conversation = await this.harness.conversation(this.root, context);
+    const rooms = await conversation!.commit(async (tx) => ({ rooms: { ...(await tx.doc(Rooms, this.root)).rooms } }), context);
+    return rooms.rooms[key];
+  }
+
+  private async read(key: string): Promise<WishChannel | undefined> {
+    const conversationId = await this.roomId(key);
+    if (conversationId === undefined) return undefined;
+    return await this.channel(conversationId);
+  }
+
+  /**
+   * Store one wisher's live preview, minting its code. Every press replaces through `replace`
+   * with the code the last result printed, so a stale button — or a stale MCP call — refuses
+   * against this document exactly as it refused against the queue's rev column.
+   */
+  async preview(key: string, body: WishBody): Promise<number> {
+    const conversation = await this.harness.conversation(this.root, context);
+    return (await conversation!.commit(
+      async (tx) => {
+        const conversationId = await roomFor(tx, this.root, key);
+        const doc = await tx.doc(Wishes, conversationId);
+        doc.preview = JSON.parse(JSON.stringify(body)) as WishBody; // store a plain copy, not the caller's object
+        doc.rev++;
+        return doc.rev;
+      },
+      context,
+    ));
+  }
+
+  async replace(key: string, code: number, body: WishBody): Promise<number | undefined> {
+    const conversation = await this.harness.conversation(this.root, context);
+    return (await conversation!.commit(
+      async (tx) => {
+        const conversationId = await this.roomFor(tx, key);
+        const doc = await tx.doc(Wishes, conversationId);
+        if (!doc.preview || doc.rev !== code) return undefined; // that preview changed
+        doc.preview = JSON.parse(JSON.stringify(body)) as WishBody;
+        doc.rev++;
+        return doc.rev;
+      },
+      context,
+    ));
+  }
+
+  async peek(key: string): Promise<{ code: number; body: WishBody } | undefined> {
+    const state = await this.read(key);
+    return state?.preview === undefined ? undefined : { code: state.rev, body: state.preview };
+  }
+
+  /** Drop the live preview: cancel cleared it; confirm consumed it. */
+  async drop(key: string): Promise<void> {
+    const conversation = await this.harness.conversation(this.root, context);
+    await conversation!.commit(
+      async (tx) => {
+        const conversationId = await this.roomFor(tx, key);
+        const doc = await tx.doc(Wishes, conversationId);
+        delete doc.preview;
+        doc.rev++;
+      },
+      context,
+    );
+  }
+
+  private roomFor(tx: Tx, key: string): Promise<ConversationId> {
+    return roomFor(tx, this.root, key);
+  }
+
+  /**
+   * Admit one submitted wish: the claim, the `gw.inbound` entry, the consumption of the preview
+   * and the chained render task land in one commit. A replayed id files nothing twice.
+   */
+  async intake(key: string, externalId: string, body: WishBody): Promise<TaskId<WishResult> | null> {
+    const conversation = await this.harness.conversation(this.root, context);
+    return (await conversation!.commit(
+      async (tx) => {
+        const conversationId = await roomFor(tx, this.root, key);
+        const doc = await tx.doc(Wishes, conversationId);
+        if (doc.claimed[externalId]) return null;
+        const previous = doc.last;
+        await tx.appendEntry(conversationId, {
+          kind: "gw.inbound",
+          data: { externalId, at: Date.now(), body: JSON.parse(JSON.stringify(body)) as WishBody },
+        });
+        const task = await tx.createTask(
+          this.wishRun,
+          { externalId, body, ...(previous === undefined ? {} : { prev: previous }) },
+          { ownership: { kind: "conversation" }, conversationId },
+        );
+        doc.claimed[externalId] = "t:" + task;
+        doc.last = task;
+        delete doc.preview;
+        return task;
+      },
+      context,
+    ));
+  }
+
+  /** Whether an id has been seen at all — the redelivery question the claims table answered. */
+  async claimed(key: string, externalId: string): Promise<boolean> {
+    return (await this.read(key))?.claimed[externalId] !== undefined;
+  }
+
+  /** The committed result of one wish, once its render has landed. */
+  async outcome(key: string, externalId: string): Promise<WishOutput | undefined> {
+    const state = await this.read(key);
+    const entry = state?.claimed[`${externalId}:rendered`];
+    if (!entry) return undefined;
+    return asWishOutput((await this.entryOf(key, Number(entry.slice(2))))?.data);
+  }
+
+  private async entryOf(key: string, id: number): Promise<{ kind: string; data: unknown } | undefined> {
+    const conversationId = await this.roomId(key);
+    if (conversationId === undefined) return undefined;
+    const conversation = await this.harness.conversation(conversationId, context);
+    for (let page = await conversation!.entries({ order: "ascending" }, 1000, undefined, context); ; ) {
+      const hit = page.items.find((entry) => Number(entry.id) === id);
+      if (hit) return { kind: hit.kind, data: hit.data };
+      if (page.next === undefined) return undefined;
+      page = await conversation!.entries({ order: "ascending" }, 1000, page.next, context);
+    }
+  }
+
+  /**
+   * Cancel one wish: abort its live task, claimed so a resume never reruns it. A finished render
+   * is not un-rendered; cancel answers "not yet posted" the way the queue's cancel did.
+   */
+  async cancel(key: string, externalId: string): Promise<boolean> {
+    const state = await this.read(key);
+    const claim = state?.claimed[externalId];
+    if (claim === undefined || state?.claimed[`${externalId}:delivered`] !== undefined) return false;
+    if (claim.startsWith("t:")) {
+      const graph = await this.harness.watchTaskGraph(context);
+      try {
+        const id = Number(claim.slice(2));
+        for (const node of Object.values(graph.value.tasks)) if (Number(node.id) === id) await this.harness.abortTask(node.id, context);
+      } finally {
+        await graph.stop();
+      }
+    }
+    const conversation = await this.harness.conversation(this.root, context);
+    await conversation!.commit(
+      async (tx) => {
+        const conversationId = await this.roomFor(tx, key);
+        const doc = await tx.doc(Wishes, conversationId);
+        if (doc.claimed[externalId]) doc.claimed[`${externalId}:cancelled`] = "c";
+      },
+      context,
+    );
+    return true;
+  }
+
+  /** The committed transcript of one wisher, oldest first. */
+  async history(key: string): Promise<ChannelEntry[]> {
+    const conversationId = await this.roomId(key);
+    if (conversationId === undefined) return [];
+    const conversation = await this.harness.conversation(conversationId, context);
+    const page = await conversation!.entries({ order: "ascending" }, 1000, undefined, context);
+    return page.items.map((entry) => ({ kind: entry.kind, data: entry.data }));
+  }
+
+  /**
+   * Live wish runs with the scheduler's chain state: position is chain depth, exactly how the
+   * queue computed it, now read off the graph. Failed and cancelled reads come from the claims.
+   */
+  async live(
+    key: string,
+  ): Promise<{ id: number; externalId: string; kind: LiveRun["kind"]; waitingOn: number[]; position: number }[]> {
+    const conversationId = await this.roomId(key);
+    if (conversationId === undefined) return [];
+    const mine = (await this.harness.inspect(context)).tasks
+      .filter((task) => task.record.conversationId === conversationId)
+      .sort((a, b) => Number(a.record.id) - Number(b.record.id));
+    return mine.map((task, index) => ({
+      id: Number(task.record.id),
+      externalId: String((task.record.input as WishInput | undefined)?.externalId ?? ""),
+      kind: task.state.kind,
+      waitingOn: task.state.kind === "waiting" ? task.state.on.map(Number) : [],
+      position: index + 1,
+    }));
+  }
+
+  /** Wait for one admitted wish to render and post; settles instantly for a finished run. */
+  async waitFor(taskId: TaskId<WishResult>): Promise<WishResult | undefined> {
     const settled = await this.harness.waitForTask(taskId, context);
     const outcome = settled.state.outcome;
     return outcome && outcome.status === "completed" ? outcome.result : undefined;

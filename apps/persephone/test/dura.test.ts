@@ -2,7 +2,17 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { answerWithinTurn, Ledger, marker, type LedgerMessage, type LedgerRunners } from "../src/dura.ts";
+import {
+  answerWithinTurn,
+  Ledger,
+  marker,
+  WishLedger,
+  type LedgerMessage,
+  type LedgerRunners,
+  type WishBody,
+  type WishResult,
+  type WishRunners,
+} from "../src/dura.ts";
 
 function temp() {
   const path = mkdtempSync(join(tmpdir(), "persephone-ledger-"));
@@ -138,5 +148,137 @@ test("fileObserved claims history without starting a run", async () => {
   expect((await ledger.history("room-1")).map((entry) => entry.kind)).toEqual(["gw.inbound"]);
   const channel = await ledger.channel((await ledger.roomId("room-1"))!);
   expect(channel.claimed["h1"]).toBe("f");
+  await ledger.close();
+});
+
+const wishBody = (text: string): WishBody => ({ prompt: text, route: "create" });
+const quiet = (files: string[]): WishRunners => ({
+  async announce() {},
+  async render() {
+    return { files, failed: false };
+  },
+  async post() {},
+});
+
+// Wait out a claim without clocks: poll the way the gateway's own tests poll the graph.
+async function until<T>(read: () => Promise<T | undefined | false>, tries = 200): Promise<T> {
+  for (let tick = 0; tick < tries; tick++) {
+    const hit = await read();
+    if (hit !== undefined && hit !== false) return hit;
+    await new Promise((settle) => setImmediate(settle));
+  }
+  throw new Error("never settled");
+}
+
+test("preview codes every press; intake consumes it and claims the wish once", async () => {
+  using dir = temp();
+  const ledger = await WishLedger.open(dir.path, quiet(["output/x.png"]));
+  await ledger.ready();
+  const first = await ledger.preview("wish:u1", wishBody("a boat"));
+  // A stale press — the code the app last printed is not the current one — refuses, as the
+  // queue's rev column refused it, and the preview survives untouched.
+  expect(await ledger.replace("wish:u1", first - 1, wishBody("stale"))).toBeUndefined();
+  expect((await ledger.peek("wish:u1"))?.body.prompt).toBe("a boat");
+  const second = await ledger.replace("wish:u1", first, wishBody("a boat at dusk"));
+  expect(second).toBe(first + 1);
+  expect((await ledger.peek("wish:u1"))?.body.prompt).toBe("a boat at dusk");
+
+  const task = await ledger.intake("wish:u1", "w1", wishBody("a boat at dusk"));
+  expect(task).not.toBeNull();
+  expect(await ledger.peek("wish:u1")).toBeUndefined(); // confirm consumed the live preview
+  expect(await ledger.intake("wish:u1", "w1", wishBody("a boat at dusk"))).toBeNull();
+  expect(await ledger.waitFor(task!)).toEqual({ files: ["output/x.png"], failed: false });
+  expect((await ledger.outcome("wish:u1", "w1"))?.files).toEqual(["output/x.png"]);
+  expect((await ledger.history("wish:u1")).map((entry) => entry.kind)).toEqual(["gw.inbound", "gw.outbound"]);
+  await ledger.close();
+});
+
+test("renders chain one at a time, and the live view says where each wish stands", async () => {
+  using dir = temp();
+  const order: string[] = [];
+  const started = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const runners: WishRunners = {
+    async announce() {},
+    async render(body, external) {
+      order.push(String(body.prompt));
+      started.resolve();
+      if (external === "w1") await gate.promise; // the first render holds the GPU until released
+      return { files: ["output/" + external + ".png"], failed: false };
+    },
+    async post() {},
+  };
+  const ledger = await WishLedger.open(dir.path, runners);
+  await ledger.ready();
+  const first = await ledger.intake("wish:u1", "w1", wishBody("first"));
+  const second = await ledger.intake("wish:u1", "w2", wishBody("second"));
+  await started.promise;
+  const chained = await until(() =>
+    ledger.live("wish:u1").then((runs) => runs.find((run) => run.id === Number(second) && run.waitingOn.includes(Number(first)))),
+  );
+  expect(chained.kind).toBe("waiting");
+  expect(chained.position).toBe(2); // the position line the queue printed, now read off the graph
+  gate.resolve();
+  expect(await ledger.waitFor(first!)).toEqual({ files: ["output/w1.png"], failed: false });
+  expect(await ledger.waitFor(second!)).toEqual({ files: ["output/w2.png"], failed: false });
+  expect(order).toEqual(["first", "second"]);
+  expect(await ledger.live("wish:u1")).toEqual([]); // terminal tasks leave the live view
+  await ledger.close();
+});
+
+test("reopen replays a submitted wish without refiling it or re-touching the GPU", async () => {
+  using dir = temp();
+  let renders = 0;
+  const runners: WishRunners = {
+    async announce() {},
+    async render() {
+      renders++;
+      return { files: ["output/z.png"], failed: false };
+    },
+    async post() {},
+  };
+  let ledger = await WishLedger.open(dir.path, runners);
+  await ledger.ready();
+  const task = await ledger.intake("wish:u1", "w1", wishBody("a cat"));
+  expect(await ledger.waitFor(task!)).toEqual({ files: ["output/z.png"], failed: false });
+  await ledger.close();
+
+  ledger = await WishLedger.open(dir.path, runners);
+  await ledger.ready();
+  expect(await ledger.intake("wish:u1", "w1", wishBody("a cat"))).toBeNull();
+  expect(renders).toBe(1); // ready() found the run terminal; the GPU never hears about it again
+  const channel = await ledger.channel((await ledger.roomId("wish:u1"))!);
+  expect(channel.claimed["w1:rendered"]?.startsWith("e:")).toBe(true);
+  expect(channel.claimed["w1:delivered"]?.startsWith("e:")).toBe(true);
+  await ledger.close();
+});
+
+test("cancel aborts a waiting render and claims it so resume never reruns it", async () => {
+  using dir = temp();
+  const started = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const runners: WishRunners = {
+    async announce() {},
+    async render(_body, external, signal) {
+      if (external === "w1") {
+        started.resolve();
+        await gate.promise; // holds the GPU; the second wish waits behind it
+      }
+      if (signal.aborted) return { files: [], note: "stopped", failed: true };
+      return { files: ["output/" + external + ".png"], failed: false };
+    },
+    async post() {},
+  };
+  const ledger = await WishLedger.open(dir.path, runners);
+  await ledger.ready();
+  const first = await ledger.intake("wish:u1", "w1", wishBody("holding the GPU"));
+  const second = await ledger.intake("wish:u1", "w2", wishBody("queued behind"));
+  await started.promise;
+  await until(() => ledger.live("wish:u1").then((runs) => runs.find((run) => run.externalId === "w2" && run.kind === "waiting")));
+  expect(await ledger.cancel("wish:u1", "w2")).toBe(true);
+  const channel = await ledger.channel((await ledger.roomId("wish:u1"))!);
+  expect(channel.claimed["w2:cancelled"]).toBe("c");
+  gate.resolve();
+  expect(await ledger.waitFor(first!)).toEqual({ files: ["output/w1.png"], failed: false });
   await ledger.close();
 });

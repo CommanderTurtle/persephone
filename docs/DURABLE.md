@@ -272,3 +272,27 @@ the legacy tables.
 See the original OMP Report:
 
 [Original.md](https://a.shel.sh/#ss:WP@Oi3_tM'pYa&Ws?iGDYwFad*XD_C_lNutEsSr,ntzwm&) "Layered Substrates for Agentic Harnesses"
+
+## 9. The wish store on the same spine (2026-12-28, in flight)
+
+The wish app answers to the same shape §5 describes, in the same seam (`dura.ts` only; the SDK
+still enters nowhere else). `WishLedger` is to a wish store what `Ledger` is to a profile:
+
+| requests.sqlite (Queue) | gw.sqlite (WishLedger) |
+|---|---|
+| draft row + rev column, one per person | `gw.wish` document: live preview + its code, claims, chain tail |
+| `submit` (queued, announced via `notified`) | `intake`: claim + `gw.inbound` + chained `gw.wish-run` task in one commit |
+| worker loop, one at a time | `admit` phase holding on the channel's previous task — the same order, written down |
+| `running`/`sending` moves | `announce → render → deliver` phases, outside-world-first, claim-checked |
+| `failed` + reason column | a `gw.outbound` entry with `failed: true` and its note; delivered like any answer |
+| `outputs` row (the `@id` tag scoping) | delivered claim + entry files; the outputs row lands at the same moment |
+| `abandon()` sweep at start | `ready()` — `resume()` then `waitForIdle()` — lands half-finished wishes first |
+| `weekly`/`position`/`resets` | positions read from the chain; counts from the entries and claims |
+
+The phase discipline is the proven one: a crash between render and commit repeats the GPU work
+(the accepted cost, identical to today's worker death); a crash after it re-delivers from the
+committed entry and never re-bills; the queued line may repeat once, which the notifier always
+allowed. Migration: dual-file like step 6's archive — the app posts to both stores, the ledger
+is authoritative for new wishes, and `requests.sqlite` retires on a quiet-restart window, same
+bar as the `logs` table. Until the cutover, `WishLedger` is covered by `dura.test.ts` (preview
+codes, chained renders, reopen, cancel) — 8/8 green — while bot and MCP still ride the queue.
