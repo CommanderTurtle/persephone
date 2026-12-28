@@ -214,6 +214,19 @@ async function pageWindow(
   };
 }
 
+// A whole conversation, oldest first — paged to the end through the same seam the live view
+// uses, so no read path can silently truncate at one page.
+async function allEntries(harness: Harness, conversationId: ConversationId): Promise<ChannelEntry[]> {
+  const out: ChannelEntry[] = [];
+  let cursor: Cursor | undefined;
+  do {
+    const page = await pageWindow(harness, conversationId, cursor, 500);
+    for (const entry of page.entries) out.push({ kind: entry.kind, data: entry.data });
+    cursor = page.cursor;
+  } while (cursor !== undefined);
+  return out;
+}
+
 export class Ledger {
   private constructor(
     private readonly harness: Harness,
@@ -405,13 +418,11 @@ export class Ledger {
     return roomFor(tx, this.root, key);
   }
 
-  /** The committed transcript of one channel, oldest first. */
+  /** The committed transcript of one channel, oldest first — every page, never a silent cap. */
   async history(key: string): Promise<ChannelEntry[]> {
     const conversationId = await this.roomId(key);
     if (conversationId === undefined) return [];
-    const channel = await this.harness.conversation(conversationId, context);
-    const page = await channel!.entries({ order: "ascending" }, 1000, undefined, context);
-    return page.items.map((entry) => ({ kind: entry.kind, data: entry.data }));
+    return await allEntries(this.harness, conversationId);
   }
 
   /** The replay half of a live view: one room's transcript from an opaque cursor, oldest first. */
@@ -934,13 +945,11 @@ export class WishLedger {
     return true;
   }
 
-  /** The committed transcript of one wisher, oldest first. */
+  /** The committed transcript of one wisher, oldest first — every page, never a silent cap. */
   async history(key: string): Promise<ChannelEntry[]> {
     const conversationId = await this.roomId(key);
     if (conversationId === undefined) return [];
-    const conversation = await this.harness.conversation(conversationId, context);
-    const page = await conversation!.entries({ order: "ascending" }, 1000, undefined, context);
-    return page.items.map((entry) => ({ kind: entry.kind, data: entry.data }));
+    return await allEntries(this.harness, conversationId);
   }
 
   /** The replay half of a live view: one wisher's transcript from an opaque cursor, oldest first. */

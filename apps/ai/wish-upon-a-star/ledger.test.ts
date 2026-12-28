@@ -271,6 +271,8 @@ test("position counts every wisher ahead, not just one's own line", async () => 
     await settled(s.q, a.id);
     await settled(s.q, b.id);
   } finally {
+    // A failed assertion above must not leave the renders parked and hang the close.
+    s.release();
     await s.stop();
   }
 });
@@ -320,6 +322,10 @@ test("the transcript route answers over the socket in pages a curl can walk", as
     const junk = await (await transcriptRoute(s.ledger, new URL("http://unserve/transcript?room=" + encodeURIComponent(wishKey(p)) + "&limit=abc"))).json();
     expect(junk.entries.length).toBe(2); // a nonsense limit defaults; the room still answers whole
     expect((await transcriptRoute(s.ledger, new URL("http://unserve/transcript?room=x&cursor=not-base64!!"))).status).toBe(400);
+    // A room nobody has wish-ed yet answers 200-with-empty, not 404: a reader's poll loop
+    // treats rooms uniformly and starts at whatever id the room is keyed before.
+    const ghost = await (await transcriptRoute(s.ledger, new URL("http://unserve/transcript?room=wish:9:99:nope"))).json();
+    expect(ghost.entries).toEqual([]);
   } finally {
     await s.stop();
   }
