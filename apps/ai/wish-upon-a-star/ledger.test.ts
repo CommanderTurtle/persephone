@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Notice } from "../shared/queue.ts";
 import { policyOf, config } from "./config.ts";
-import { LedgerWish, ledgerRunners, wishKey } from "./ledger.ts";
+import { LedgerWish, ledgerRunners, transcriptRoute, wishKey } from "./ledger.ts";
 import { initShelf } from "./shelf.ts";
 import { WishLedger } from "../../persephone/src/dura.ts";
 
@@ -237,6 +237,54 @@ test("cancel stops a wish mid-flight and the claim outlives the process", async 
     expect(live.filter((run) => run.externalId === draft.id).length).toBe(0);
     expect((await settled(s.q, draft.id)).status).toBe("cancelled");
     expect(s.rendered()).toBe(0); // the GPU was never reached, so nothing was spent
+  } finally {
+    await s.stop();
+  }
+});
+
+test("the transcript window replays from any cursor and fills whatever a poll missed", async () => {
+  // The live view's contract, stated as a test: pages are cursor-continued, and a reader that
+  // walks away and comes back re-reads from its last cursor and finds everything it missed.
+  const s = await spine();
+  try {
+    const a = await s.q.create(p, { prompt: "a first boat", policy: policyOf(s.c) });
+    await s.q.submit(a, "create", 5);
+    await settled(s.q, a.id);
+    const first = await s.ledger.window(wishKey(p), undefined, 1);
+    expect(first.entries.length).toBe(1);
+    expect(first.entries[0]?.kind).toBe("gw.inbound");
+    expect(first.cursor).toBeDefined();
+    // A second wish lands while the reader is away.
+    const b = await s.q.create(p, { prompt: "a second boat", policy: policyOf(s.c) });
+    await s.q.submit(b, "create", 5);
+    await settled(s.q, b.id);
+    const rest = await s.ledger.window(wishKey(p), first.cursor, 100);
+    const kinds = rest.entries.map((e) => e.kind);
+    expect(kinds[0]).toBe("gw.outbound"); // a's answer — missed by the first page, not lost
+    expect(kinds.filter((k) => k === "gw.outbound").length).toBe(2);
+    // A room that does not exist answers empty; a cursor from another room's page replays there.
+    expect((await s.ledger.window("wish:7:40:nobody")).entries).toEqual([]);
+  } finally {
+    await s.stop();
+  }
+});
+
+test("the transcript route answers over the socket in pages a curl can walk", async () => {
+  const s = await spine();
+  try {
+    const draft = await s.q.create(p, { prompt: "a votable boat", policy: policyOf(s.c) });
+    await s.q.submit(draft, "create", 5);
+    await settled(s.q, draft.id);
+    const rooms = await (await transcriptRoute(s.ledger, new URL("http://unserve/transcript"))).json();
+    expect(rooms.rooms).toContain(wishKey(p));
+    const first = await (await transcriptRoute(s.ledger, new URL("http://unserve/transcript?room=" + encodeURIComponent(wishKey(p)) + "&limit=1"))).json();
+    expect(first.entries.map((e: { kind: string }) => e.kind)).toEqual(["gw.inbound"]);
+    expect(typeof first.cursor).toBe("string");
+    // The second page, fetched with nothing else written since, continues to the end.
+    const next = await (await transcriptRoute(s.ledger, new URL("http://unserve/transcript?room=" + encodeURIComponent(wishKey(p)) + "&cursor=" + first.cursor))).json();
+    expect(next.entries.map((e: { kind: string }) => e.kind)).toEqual(["gw.outbound"]);
+    expect(next.cursor).toBeUndefined(); // the tail answers without a next — nothing more to fetch
+    expect((await transcriptRoute(s.ledger, new URL("http://unserve/transcript?room=x&cursor=not-base64!!"))).status).toBe(400);
   } finally {
     await s.stop();
   }

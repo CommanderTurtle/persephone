@@ -42,6 +42,13 @@ export type LedgerMessage = Omit<Message, "respond">;
 /** One committed channel record as the gateway sees it: `gw.inbound` or `gw.outbound`. */
 export type ChannelEntry = { kind: string; data: unknown };
 
+/**
+ * One page of a room's committed transcript, oldest first, from an opaque cursor: the replay
+ * half of a live view. A client that lost touches simply re-reads from its last cursor and the
+ * gap comes back — nothing is buffered per viewer, the journal is the buffer.
+ */
+export type EntryWindow = { entries: { id: number; kind: string; data: unknown }[]; cursor?: Cursor };
+
 /** One live run of a channel as the scheduler sees it. */
 export type LiveRun = { id: number; kind: "pending" | "running" | "waiting" | "sleeping" | "completing" | "blocked"; waitingOn: number[] };
 
@@ -387,6 +394,18 @@ export class Ledger {
     const channel = await this.harness.conversation(conversationId, context);
     const page = await channel!.entries({ order: "ascending" }, 1000, undefined, context);
     return page.items.map((entry) => ({ kind: entry.kind, data: entry.data }));
+  }
+
+  /** The replay half of a live view: one room's transcript from an opaque cursor, oldest first. */
+  async window(key: string, cursor?: Cursor, limit = 100): Promise<EntryWindow> {
+    const conversationId = await this.roomId(key);
+    if (conversationId === undefined) return { entries: [] };
+    const channel = await this.harness.conversation(conversationId, context);
+    const page = await channel!.entries({ order: "ascending" }, Math.max(1, Math.min(Math.trunc(limit), 500)), cursor, context);
+    return {
+      entries: page.items.map((entry) => ({ id: Number(entry.id), kind: entry.kind, data: entry.data ?? null })),
+      ...(page.next === undefined || page.next === null ? {} : { cursor: page.next }),
+    };
   }
 
   /** One archive line derivable from a ledger entry: the tuple `state.file` claims and writes. */
@@ -909,6 +928,18 @@ export class WishLedger {
     const conversation = await this.harness.conversation(conversationId, context);
     const page = await conversation!.entries({ order: "ascending" }, 1000, undefined, context);
     return page.items.map((entry) => ({ kind: entry.kind, data: entry.data }));
+  }
+
+  /** The replay half of a live view: one wisher's transcript from an opaque cursor, oldest first. */
+  async window(key: string, cursor?: Cursor, limit = 100): Promise<EntryWindow> {
+    const conversationId = await this.roomId(key);
+    if (conversationId === undefined) return { entries: [] };
+    const channel = await this.harness.conversation(conversationId, context);
+    const page = await channel!.entries({ order: "ascending" }, Math.max(1, Math.min(Math.trunc(limit), 500)), cursor, context);
+    return {
+      entries: page.items.map((entry) => ({ id: Number(entry.id), kind: entry.kind, data: entry.data ?? null })),
+      ...(page.next === undefined || page.next === null ? {} : { cursor: page.next }),
+    };
   }
 
   /**

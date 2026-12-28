@@ -99,6 +99,31 @@ test("intake claims once; reopen neither re-runs the model nor refiles the messa
   await ledger.close();
 });
 
+test("the channel window pages from a cursor and refills what a disconnected poller missed", async () => {
+  using dir = temp();
+  const runners: LedgerRunners = {
+    async turn(m, _external) {
+      return { text: "pong " + m.id };
+    },
+    async deliver(_m, text, _media, _external) {
+      void text;
+    },
+  };
+  const ledger = await Ledger.open(dir.path, runners);
+  await ledger.ready();
+  await ledger.waitFor((await ledger.intake("channel-W", "m1", msg("m1")))!);
+  // One page at a time, then walk away: m2 lands while the reader holds only the first cursor.
+  const first = await ledger.window("channel-W", undefined, 1);
+  expect(first.entries.map((entry) => entry.kind)).toEqual(["gw.inbound"]);
+  expect(first.cursor).toBeDefined();
+  await ledger.waitFor((await ledger.intake("channel-W", "m2", msg("m2", "second")))!);
+  const rest = await ledger.window("channel-W", first.cursor);
+  expect(rest.entries.map((entry) => entry.kind)).toEqual(["gw.outbound", "gw.inbound", "gw.outbound"]);
+  // The cursor from the tail is absent, not empty: a reader stops when there is nothing to fetch.
+  expect((await ledger.window("channel-W", undefined, 50)).entries.length).toBe(4);
+  await ledger.close();
+});
+
 test("a second channel run waits on the first until it settles", async () => {
   using dir = temp();
   const order: string[] = [];

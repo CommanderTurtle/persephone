@@ -47,7 +47,7 @@ import {
   type Workflow,
 } from "./config.ts";
 import { WishLedger } from "../../persephone/src/dura.ts";
-import { LedgerWish, ledgerRunners } from "./ledger.ts";
+import { LedgerWish, ledgerRunners, transcriptRoute } from "./ledger.ts";
 import { unserveHost } from "./mcp/host.ts";
 import { recoverSupervisor, supervise } from "./supervisor/index.ts";
 import { discardUpload, initShelf, lookup, outputOf, render, shelfFile, shelve } from "./shelf.ts";
@@ -730,6 +730,11 @@ export async function start(cfg: Settings, directory: string, yamlPath?: string)
       const io = Bun.serve({
         unix: socketPath,
         fetch: async (req) => {
+          // The live view lives on the same door: a reader asks for a room's transcript and
+          // re-reads from its last cursor — the journal is the buffer, so a lost touch between
+          // polls costs nothing but the wait.
+          const url = new URL(req.url);
+          if (req.method === "GET" && url.pathname === "/transcript") return await transcriptRoute(ledger, url);
           const msg = await req.json().catch(() => null);
           const answer = msg ? await host.handle(msg) : null;
           return new Response(answer === null ? "" : JSON.stringify(answer));
