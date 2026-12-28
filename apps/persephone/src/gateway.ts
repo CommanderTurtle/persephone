@@ -1,7 +1,8 @@
 import type { Run } from "./agent.ts";
 import { digest } from "./launch.ts";
+import { join } from "node:path";
 import type { Ledger, LedgerMessage, LedgerRunners, TurnResult } from "./dura.ts";
-import { marker } from "./dura.ts";
+import { marker, transcriptRoute } from "./dura.ts";
 import type { Steering } from "./rpc.ts";
 import { session, visible } from "./sessions.ts";
 import { commandAccess } from "./commands.ts";
@@ -82,6 +83,27 @@ export class Gateway {
     // Injected, because a connector that serves one box without a GPU handoff has no reason to ask.
     private renderHeld: () => boolean = () => false,
   ) {}
+
+  /**
+   * The live view's read door: GET /transcript over a private unix socket beside the store. A
+   * reader pages any room from any cursor without opening a second harness on the journal — the
+   * owning process answers for it — and `?room=` with no value lists what it can page. The
+   * committed entries carry each answer's OMP session id, so a client that wants the model's own
+   * live view follows that id into Tern rather than re-rendering the turn here.
+   */
+  async openView(): Promise<{ stop: () => void }> {
+    const ledger = this.ledger;
+    if (!ledger) throw new Error("No ledger attached");
+    const server = Bun.serve({
+      unix: join(this.state.dir, "view.sock"),
+      fetch: async (req) => {
+        const url = new URL(req.url);
+        if (req.method === "GET" && url.pathname === "/transcript") return await transcriptRoute(ledger, url);
+        return new Response("not found", { status: 404 });
+      },
+    });
+    return { stop: () => server.stop(true) };
+  }
 
   /** Attach the durable ledger; from this point intake claims there, and runs are durable tasks. */
   attachLedger(ledger: Ledger) {
@@ -512,6 +534,7 @@ export class Gateway {
         halt();
       }
     }, 3600000);
+    let view: { stop: () => void } | undefined;
     try {
       scope.throwIfAborted();
       if (this.ledger) {
@@ -521,6 +544,8 @@ export class Gateway {
         const projected = await this.ledger.project(this.state);
         if (projected.written)
           console.error("Archive caught up " + projected.written + " entries from the ledger");
+        // The view only opens once the journal is settled: a reader never sees a half-recovered room.
+        view = await this.openView();
       }
       await this.catchUp(scope);
       const observe = this.p.kind === "discord-public" && this.p.discord.messageContent && this.state.log
@@ -539,6 +564,7 @@ export class Gateway {
 
       if (!signal.aborted) throw new Error("Unexpected connector stop");
     } finally {
+      view?.stop(); // readers lose the door before the journal does
       clearInterval(prune);
       signal.removeEventListener("abort", halt);
       halt();

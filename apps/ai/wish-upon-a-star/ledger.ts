@@ -172,42 +172,6 @@ export function ledgerRunners(
   } as WishRunners;
 }
 
-/**
- * GET `/transcript` over a wish ledger — the live view's read door on the MCP socket. No room
- * parameter lists the rooms; a room answers one cursor-paged page, oldest first, and the
- * returned cursor (opaque base64url, round-tripped untouched) continues exactly where this page
- * stopped. A reader that polls, drifts, and re-reads from its last cursor gets the gap filled —
- * the journal is the buffer, and nothing per-viewer is kept anywhere. Rooms are append-only and
- * never fork, so a gap-filled replay is the whole story, not one branch of it. Only the cursor
- * decode answers 400: ledger or storage faults reject upward into a plain 500, never a falsely
- * accused client token.
- */
-export async function transcriptRoute(ledger: WishLedger, url: URL): Promise<Response> {
-  const room = url.searchParams.get("room");
-  if (!room) return Response.json({ rooms: Object.keys(await ledger.rooms()) });
-  const asked = Number(url.searchParams.get("limit") ?? "100");
-  const limit = Number.isInteger(asked) && asked >= 1 ? Math.min(asked, 500) : 100;
-  const raw = url.searchParams.get("cursor");
-  let cursor: never | undefined;
-  if (raw !== null) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(Buffer.from(raw, "base64url").toString());
-    } catch {
-      return new Response("bad cursor", { status: 400 });
-    }
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return new Response("bad cursor", { status: 400 });
-    }
-    cursor = parsed as never;
-  }
-  const page = await ledger.window(room, cursor, limit);
-  return Response.json({
-    room,
-    entries: page.entries,
-    ...(page.cursor ? { cursor: Buffer.from(JSON.stringify(page.cursor)).toString("base64url") } : {}),
-  });
-}
 // The queue's status ladder, re-derived from claims instead of a row: each stage of the task
 // stands for the queue status the worker's `move` would have written at that moment.
 type Stage = { status: Status; rev: number; error: string | null };

@@ -112,6 +112,35 @@ test("the archive is a projection: deleting it and projecting rebuilds every ent
   h.cleanup();
 });
 
+test("the view socket pages a live room without a second harness on the store", async () => {
+  // The fake OMP hands back a session id, exactly as the rpc transport does.
+  const h = harness(async (m) => ({ text: "reply " + m.text, session: "sess-11" }));
+  const ledger = await h.ledger();
+  h.gateway.attachLedger(ledger);
+  await ledger.ready();
+  const view = await h.gateway.openView();
+  try {
+    expect(await h.gateway.receive(msg("11"))).toBe(true);
+    await drain(ledger);
+    const socket = join(h.state.dir, "view.sock");
+    const rooms = await (await fetch("http://view/transcript", { unix: socket })).json();
+    expect(rooms.rooms).toContain(key);
+    const page = await (await fetch("http://view/transcript?room=" + encodeURIComponent(key), { unix: socket })).json();
+    expect(page.entries.map((e: { kind: string }) => e.kind)).toEqual(["gw.inbound", "gw.outbound"]);
+    // The answer entry carries the OMP session id: that is the handle a reader follows into Tern.
+    expect(page.entries[1].data.session).toBeTypeOf("string");
+    const first = await (await fetch("http://view/transcript?room=" + encodeURIComponent(key) + "&limit=1", { unix: socket })).json();
+    expect(first.entries.length).toBe(1);
+    const rest = await (await fetch("http://view/transcript?room=" + encodeURIComponent(key) + "&cursor=" + first.cursor, { unix: socket })).json();
+    expect(rest.entries.map((e: { kind: string }) => e.kind)).toEqual(["gw.outbound"]);
+    expect((await fetch("http://view/anything", { unix: socket })).status).toBe(404);
+  } finally {
+    view.stop();
+    await ledger.close();
+    h.cleanup();
+  }
+});
+
 test("a crashed ledger resumes once and delivers exactly one answer", async () => {
   let runs = 0;
   let release!: () => void;

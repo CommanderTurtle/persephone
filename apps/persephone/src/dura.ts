@@ -214,6 +214,49 @@ async function pageWindow(
   };
 }
 
+/** Anything that can answer the read door: both ledgers do, and nothing else needs to. */
+export type TranscriptSource = {
+  rooms(): Promise<Record<string, ConversationId>>;
+  window(key: string, cursor?: Cursor, limit?: number): Promise<EntryWindow>;
+};
+
+/**
+ * GET `/transcript` over a ledger — the live view's read door, mounted on the wish app's MCP
+ * socket and the messaging gateway's view socket alike. No room parameter lists the rooms; a
+ * room answers one cursor-paged page, oldest first, and the returned cursor (opaque base64url,
+ * round-tripped untouched) continues exactly where this page stopped. A reader that polls,
+ * drifts, and re-reads from its last cursor gets the gap filled — the journal is the buffer, and
+ * nothing per-viewer is kept anywhere. Rooms are append-only and never fork, so a gap-filled
+ * replay is the whole story, not one branch of it. Only the cursor decode answers 400: ledger or
+ * storage faults reject upward into a plain 500, never a falsely accused client token.
+ */
+export async function transcriptRoute(ledger: TranscriptSource, url: URL): Promise<Response> {
+  const room = url.searchParams.get("room");
+  if (!room) return Response.json({ rooms: Object.keys(await ledger.rooms()) });
+  const asked = Number(url.searchParams.get("limit") ?? "100");
+  const limit = Number.isInteger(asked) && asked >= 1 ? Math.min(asked, 500) : 100;
+  const raw = url.searchParams.get("cursor");
+  let cursor: never | undefined;
+  if (raw !== null) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(Buffer.from(raw, "base64url").toString());
+    } catch {
+      return new Response("bad cursor", { status: 400 });
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return new Response("bad cursor", { status: 400 });
+    }
+    cursor = parsed as never;
+  }
+  const page = await ledger.window(room, cursor, limit);
+  return Response.json({
+    room,
+    entries: page.entries,
+    ...(page.cursor ? { cursor: Buffer.from(JSON.stringify(page.cursor)).toString("base64url") } : {}),
+  });
+}
+
 // A whole conversation, oldest first — paged to the end through the same seam the live view
 // uses, so no read path can silently truncate at one page.
 async function allEntries(harness: Harness, conversationId: ConversationId): Promise<ChannelEntry[]> {
@@ -423,6 +466,13 @@ export class Ledger {
     const conversationId = await this.roomId(key);
     if (conversationId === undefined) return [];
     return await allEntries(this.harness, conversationId);
+  }
+
+  /** Every channel key the ledger has seen, mapped to its conversation — the view's room list. */
+  async rooms(): Promise<Record<string, ConversationId>> {
+    const conversation = await this.harness.conversation(this.root, context);
+    const rooms = await conversation!.commit(async (tx) => ({ rooms: { ...(await tx.doc(Rooms, this.root)).rooms } }), context);
+    return rooms.rooms;
   }
 
   /** The replay half of a live view: one room's transcript from an opaque cursor, oldest first. */

@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Notice } from "../shared/queue.ts";
 import { policyOf, config } from "./config.ts";
-import { LedgerWish, ledgerRunners, transcriptRoute, wishKey } from "./ledger.ts";
+import { LedgerWish, ledgerRunners, wishKey } from "./ledger.ts";
 import { initShelf } from "./shelf.ts";
-import { WishLedger } from "../../persephone/src/dura.ts";
+import { transcriptRoute, WishLedger } from "../../persephone/src/dura.ts";
 
 // The wish store on the durable spine, with only the GPU and the room stood in for. The ledger,
 // the claims, the chained task and the shelf are the real thing — the same stand-in discipline
