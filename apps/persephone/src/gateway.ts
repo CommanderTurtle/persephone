@@ -1,5 +1,6 @@
 import type { Run } from "./agent.ts";
 import { digest } from "./launch.ts";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Ledger, LedgerMessage, LedgerRunners, TurnResult } from "./dura.ts";
 import { marker, transcriptRoute } from "./dura.ts";
@@ -89,13 +90,18 @@ export class Gateway {
    * reader pages any room from any cursor without opening a second harness on the journal — the
    * owning process answers for it — and `?room=` with no value lists what it can page. The
    * committed entries carry each answer's OMP session id, so a client that wants the model's own
-   * live view follows that id into Tern rather than re-rendering the turn here.
+   * live view follows that id into Tern rather than re-rendering the turn here. The socket is
+   * recreated on every start: an unclean exit may leave the file behind, and a stale one would
+   * refuse the bind — but `Ledger.open` already refused a second owner before we get here, so
+   * nothing live can be holding the path.
    */
   async openView(): Promise<{ stop: () => void }> {
     const ledger = this.ledger;
     if (!ledger) throw new Error("No ledger attached");
+    const socketPath = join(this.state.dir, "view.sock");
+    if (existsSync(socketPath)) rmSync(socketPath); // a dead server's socket file would refuse the bind
     const server = Bun.serve({
-      unix: join(this.state.dir, "view.sock"),
+      unix: socketPath,
       fetch: async (req) => {
         const url = new URL(req.url);
         if (req.method === "GET" && url.pathname === "/transcript") return await transcriptRoute(ledger, url);

@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config, type Public } from "../src/config.ts";
@@ -118,6 +118,8 @@ test("the view socket pages a live room without a second harness on the store", 
   const ledger = await h.ledger();
   h.gateway.attachLedger(ledger);
   await ledger.ready();
+  // A crash leaves the socket file behind: the next start must bind anyway, not sit dead.
+  writeFileSync(join(h.state.dir, "view.sock"), "");
   const view = await h.gateway.openView();
   try {
     expect(await h.gateway.receive(msg("11"))).toBe(true);
