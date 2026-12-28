@@ -114,7 +114,12 @@ export async function requestJson(
     return record(JSON.parse(raw + decoder.decode()));
   } catch (error) {
     if (error instanceof RateLimit) throw error;
-    throw new Error("Messaging request failed");
+    // The bare sentence says something in the local chain refused; the reason says which half — a
+    // refused port, an expired deadline, a body that is not the JSON promised. It rides in the message
+    // because every caller prints the message, and in `cause` because a caller that wants the original
+    // error should not have to parse prose to get it.
+    const why = error instanceof Error ? error.message : String(error);
+    throw new Error("Messaging request failed" + (why ? ": " + why : ""), { cause: error });
   }
 }
 

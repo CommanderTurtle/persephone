@@ -471,7 +471,14 @@ export function wish(
     } catch (e) {
       if (cancel.signal.aborted) return;
       const status = q.get(t.id);
-      if (status.status === "sent") throw e;
+      // `sent` is terminal: nothing leaves it, so an error raised after the post is a late hiccup — a
+      // supervisor retry colliding with the delivery, or a call that outlived it — while the picture is
+      // already in the channel. Re-throwing here ended the worker, and a stopped worker stops every
+      // application sharing the process, which is how one slow wish took the whole server with it.
+      if (status.status === "sent") {
+        console.error("Wish " + t.id + " was posted, then reported: " + ((e as Error)?.message ?? e));
+        return;
+      }
       if (signal.aborted && status.status === "queued") return;
       const reason = (e as Error)?.message ?? String(e);
       q.move(status, "failed", reason);
@@ -503,8 +510,17 @@ export function wish(
           q.move(job, "failed", "the bot stopped before this wish finished");
     while (!signal.aborted) {
       const job = q.next(c.guild_id);
-      if (job) await run(job);
-      else await sleep(1000, undefined, { signal }).catch(() => {});
+      if (job) {
+        // `run` absorbs every failure of the wish itself; what still escapes is a bookkeeping collision
+        // after the fact — the ticket left its status while the render was failing, so the move to
+        // `failed` is refused. Reporting it keeps the loop alive: a worker that dies takes every
+        // application sharing the process with it, and the wish it was holding is already settled.
+        try {
+          await run(job);
+        } catch (e) {
+          console.error("Wish " + job.id + " settled, then reported: " + ((e as Error)?.message ?? e));
+        }
+      } else await sleep(1000, undefined, { signal }).catch(() => {});
     }
   }
   // `/limits`: the two windows a person has used, and for an admin the power to start them again.

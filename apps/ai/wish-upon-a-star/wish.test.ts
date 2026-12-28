@@ -1319,3 +1319,63 @@ test("an admin clears somebody's usage without deleting a wish", async () => {
     w.close();
   }
 });
+
+// A deadline that fires a breath after the publish: the handoff answers with the abort reason while the
+// ticket is already `sent`. That late failure used to escape the wish app's worker, and a stopped worker
+// stops every application sharing the process — one slow render took the whole server down with it.
+test("a failure raised after the picture is posted leaves the delivered wish delivered", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wish-"));
+  const comfyDir = mkdtempSync(join(tmpdir(), "wish-comfy-"));
+  for (const name of ["out", "pre", "input/persephone"]) mkdirSync(join(comfyDir, name), { recursive: true });
+  writeFileSync(join(comfyDir, "gen.json"), JSON.stringify(doc));
+  const q = new Queue(dir);
+  initShelf(dir);
+  const { client, posted, hit, p } = fixture();
+  const comfy = fakeComfy(comfyDir, "1122334455");
+  const c = config.parse({ ...raw, comfy_dir: comfyDir, comfy_url: comfy.url });
+  const bot = wish(
+    c,
+    dir,
+    client,
+    q,
+    new AbortController().signal,
+    {
+      close() {},
+      async gate() {},
+      async review(_m, _i, _s, routes) {
+        return routes ? { category: "imagine" } : {};
+      },
+      async enhance() {
+        return "";
+      },
+    },
+    async (_, s, run) => {
+      await run(s);
+      throw new Error("The operation was aborted due to timeout");
+    },
+  );
+  try {
+    await bot.handle(hit("wish", { prompt: "garden" }));
+    let t = q.active(p)!;
+    await bot.handle(hit("wish", { prompt: "garden" }));
+    t = q.active(p)!;
+    await bot.handle(hit("pick:aspect:0:" + code(t)));
+    t = q.active(p)!;
+    await bot.handle(hit("pick:extra:1:" + code(t)));
+    t = q.active(p)!;
+    await bot.handle(hit(`seed:seed::${code(t)}`));
+    t = q.active(p)!;
+    await bot.handle(hit(`pick:describe::${code(t)}`));
+    t = q.active(p)!;
+    await bot.handle(hit("confirm:" + code(t)));
+    const job = q.next("30")!;
+    await bot.step(job); // the render posted, then the handoff reported the expired deadline
+    expect(q.get(job.id).status).toBe("sent");
+    expect(posted.length).toBe(2); // the announcement and the line that carried the picture
+  } finally {
+    bot.close();
+    q.close();
+    rmSync(comfyDir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

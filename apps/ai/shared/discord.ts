@@ -305,9 +305,13 @@ export async function connect(
       void task.finally(() => pending.delete(task));
     });
     if (app.worker) {
-      const task = app.worker().catch(() => {
+      const task = app.worker().catch((e) => {
         if (!stop.signal.aborted) {
-          console.error("Request worker stopped. Check local services and restart.");
+          // The reason is the actionable half of this line: "restart" alone leaves the operator
+          // guessing which service died, and the worker is holding the reason already.
+          console.error(
+            "Request worker stopped (" + ((e as Error)?.message ?? e) + "). Check local services and restart.",
+          );
           process.exitCode = 1;
           process.emit("SIGTERM", "SIGTERM");
         }

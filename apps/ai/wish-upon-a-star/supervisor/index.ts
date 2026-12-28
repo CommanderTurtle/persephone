@@ -49,11 +49,18 @@ async function render<T>(run: Run<T>, deadline: AbortSignal, check: () => void) 
     cancel = () => reject(signal.reason);
     signal.addEventListener("abort", cancel, { once: true });
   });
+  const task = run(signal);
   try {
-    return await Promise.race([run(signal), aborted]);
+    return await Promise.race([task, aborted]);
   } finally {
     clearInterval(monitor);
     signal.removeEventListener("abort", cancel);
+    // Whoever lost the race is still in flight: the render that outlived its own deadline, or the abort
+    // that arrived a breath after the picture posted. Nothing awaits the loser, so a late
+    // `Messaging request failed` out of that continuation surfaces as an unhandled rejection and ends
+    // the process on its own. The winner's outcome is already fixed; this only classifies the noise.
+    task.catch(() => {});
+    aborted.catch(() => {});
   }
 }
 
