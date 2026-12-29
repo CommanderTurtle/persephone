@@ -666,9 +666,18 @@ export interface WishRunners {
 type WishInput = { externalId: string; body: WishBody; prev?: number };
 type WishCheckpoint =
   | { phase: "admit" }
-  | { phase: "announce" }
+  | { phase: "announce"; tries?: number }
   | { phase: "render" }
-  | { phase: "deliver"; entry: number; files: string[]; note?: string; failed: boolean };
+  | { phase: "deliver"; entry: number; files: string[]; note?: string; failed: boolean; tries?: number };
+
+// A refused post is Discord weather, not a verdict: a phase throw faults the task and freezes
+// the wish in-process until the next restart, which is worse than the queue's catch-and-fail.
+// Sleep on the journal instead and try again — the checkpoint stays at the phase boundary, so
+// nothing is claimed that did not happen, and the live view shows the wish waiting, not stuck.
+// Three seconds first, doubling to a one-minute cap; the post itself decides when it lands.
+function postRetryAt(tries: number): number {
+  return Date.now() + Math.min(2 ** tries * 3_000, 60_000);
+}
 type WishOutput = { externalId: string; at: number; files: string[]; note?: string; failed: boolean };
 
 /** Per-wisher ledger state: claims, the render chain's tail, and the live preview with its code. */
@@ -739,7 +748,14 @@ export class WishLedger {
           const ledger = started.ledger!;
           const state = await ledger.channel(task.conversationId);
           if (!state.claimed[`${externalId}:announced`]) {
-            await runners.announce(body, externalId, runtime.signal);
+            const tries = task.state.checkpoint.tries ?? 0;
+            try {
+              await runners.announce(body, externalId, runtime.signal);
+            } catch (e) {
+              if (runtime.signal.aborted) throw e; // a stop is not a refusal: leave the phase pending
+              await runtime.sleepUntil(postRetryAt(tries), { phase: "announce", tries: tries + 1 }, taskContext);
+              return;
+            }
             await runtime.commit(async (tx) => {
               const doc = await tx.doc(Wishes, task.conversationId);
               doc.claimed[`${externalId}:announced`] = "a";
@@ -806,12 +822,19 @@ export class WishLedger {
         // Posting repeats are the accepted cost of a crash between commit and post; the GPU never is.
         deliver: async (task, runtime, taskContext) => {
           const checkpoint = task.state.checkpoint;
-          await runners.post(
-            task.input.body,
-            { files: checkpoint.files, ...(checkpoint.note === undefined ? {} : { note: checkpoint.note }), failed: checkpoint.failed },
-            task.input.externalId,
-            runtime.signal,
-          );
+          try {
+            await runners.post(
+              task.input.body,
+              { files: checkpoint.files, ...(checkpoint.note === undefined ? {} : { note: checkpoint.note }), failed: checkpoint.failed },
+              task.input.externalId,
+              runtime.signal,
+            );
+          } catch (e) {
+            if (runtime.signal.aborted) throw e; // mid-stop: the owed post resumes from the journal
+            const tries = checkpoint.tries ?? 0;
+            await runtime.sleepUntil(postRetryAt(tries), { ...checkpoint, tries: tries + 1 }, taskContext);
+            return;
+          }
           await runtime.commit(
             async (tx) => {
               const doc = await tx.doc(Wishes, task.conversationId);

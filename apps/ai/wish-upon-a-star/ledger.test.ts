@@ -54,7 +54,7 @@ type Spine = {
   stop: () => Promise<void>;
 };
 
-async function spine(options: { holdRender?: boolean } = {}): Promise<Spine> {
+async function spine(options: { holdRender?: boolean; refusePosts?: number } = {}): Promise<Spine> {
   const dir = mkdtempSync(join(tmpdir(), "ledger-"));
   mkdirSync(join(dir, "out"), { recursive: true });
   const c = config.parse({ ...raw, comfy_dir: dir });
@@ -91,7 +91,14 @@ async function spine(options: { holdRender?: boolean } = {}): Promise<Spine> {
     writeFileSync(join(shelf, "output", t.id + ".png"), "png bytes");
     await send(Buffer.from("png bytes"), t.id + ".png");
   };
+  // The room, refused N times before it starts listening again — the announce phase's retry
+  // path is real Discord weather, not a hypothetical.
+  let refused = options.refusePosts ?? 0;
   const runners = ledgerRunners(c, dir, async (_env, payload) => {
+    if (refused > 0) {
+      refused--;
+      throw new Error("Discord refused the post");
+    }
     said.push(payload);
   }, {
     render: fakeRender as never,
@@ -274,6 +281,34 @@ test("position counts every wisher ahead, not just one's own line", async () => 
     // A failed assertion above must not leave the renders parked and hang the close.
     s.release();
     await s.stop();
+  }
+});
+
+test("the announcement posts exactly once, and a room that never heard it never pays for a render", async () => {
+  // Discord flakes on the first announcement: the phase retries, and the room still hears the
+  // star line one time — the crash-era promise, now also covering a mere refused post.
+  const flaky = await spine({ refusePosts: 1 });
+  try {
+    const draft = await flaky.q.create(p, { prompt: "a flaky room", policy: policyOf(flaky.c) });
+    await flaky.q.submit(draft, "create", 5);
+    await settled(flaky.q, draft.id);
+    expect(flaky.said.filter((post) => String((post as { content?: string }).content).includes("🌠")).length).toBe(1);
+    expect(flaky.rendered()).toBe(1);
+  } finally {
+    await flaky.stop();
+  }
+  // A room that refuses every announcement never spends the GPU: the announce phase gates the
+  // render, and the wish sits unresolved instead of half-run — the "no render unannounced"
+  // guarantee the Queue could only offer as a publish between two SQL writes.
+  const deaf = await spine({ refusePosts: Number.POSITIVE_INFINITY });
+  try {
+    const draft = await deaf.q.create(p, { prompt: "a deaf room", policy: policyOf(deaf.c) });
+    await deaf.q.submit(draft, "create", 5);
+    for (let ms = 0; ms < 500 && deaf.rendered() === 0; ms += 25) await Bun.sleep(25);
+    expect(deaf.rendered()).toBe(0);
+    expect(deaf.said.length).toBe(0);
+  } finally {
+    await deaf.stop();
   }
 });
 

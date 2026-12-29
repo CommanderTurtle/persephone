@@ -219,13 +219,14 @@ export function unserve(
       case "done": {
         const route = await confirmReady(c, q, who, advisor, said(t), t, signal);
         const submitted = await q.submit(t, t.body.route!, route.weekly);
-        // The announcement is this tool result; `notified` is what lets the server's worker pick
-        // the wish up, since the queue treats an announced queued job as the renderable one.
+        // The server drives an admitted wish through the same durable task whether it came from
+        // a channel or from here; only the public posting is skipped for an `mcp:` wish, as it
+        // always was — this result, the shelf path, and the `@id` are the whole delivery.
         await q.notified(submitted);
         return {
           text:
             "Wish submitted · `@" + submitted.id + "` — " + route.post.start + "\nQueue position " + await q.position(submitted) +
-            ". Nothing was posted anywhere: watch with wish_status, and the finished picture will be waiting on the shelf." +
+            ". The server drives this wish exactly like a channel wish — same task, same shelf, same @id. Nothing is posted publicly for an mcp: wish: this result, the shelf path, and the @id are the delivery. Watch with wish_status." +
             "\n\nWish code: " + codeOf(submitted),
         };
       }

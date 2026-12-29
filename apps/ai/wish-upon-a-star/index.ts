@@ -325,12 +325,13 @@ export async function wish(
   async function confirm(i: Hit, t: Ticket) {
     const route = await confirmReady(c, q, person(i), advisor, question(i, wording(t.body)), t, signal);
     const submitted = await q.submit(t, t.body.route!, route.weekly);
-    try {
+    // The store that drives its own tasks announces from the task's announce phase: the post
+    // comes from the journal, survives a crash, precedes every render, and retries until it
+    // lands. The press used to post it as well — that is the double announcement. `drive` is
+    // the single flag for "no task phase exists here" (the worker gate reads the same one), so
+    // only the undriven Queue store announces from the press.
+    if (q.drive !== false)
       await publish(client, t, c.channels, { content: "<@" + t.user + "> " + route.post.start });
-    } catch {
-      await q.move(submitted, "failed", "the announcement could not be posted, so no render started");
-      throw new Notice("Could not announce your wish. No render started.");
-    }
     await q.notified(submitted);
     // Whether Basalt is free right now is not known here, so nothing is promised:
     // the wish is in, and the result arrives as its own post.

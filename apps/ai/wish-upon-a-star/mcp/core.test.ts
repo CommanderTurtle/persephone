@@ -118,7 +118,8 @@ test("a wish walks the channel flow end to end and queues without a post", async
 
   const submitted = await tools.step("done", checkpointCode(noted));
   expect(submitted.text).toContain("Wish submitted ·");
-  expect(submitted.text).toContain("Nothing was posted anywhere");
+  expect(submitted.text).toContain("same task, same shelf");
+  expect(submitted.text).toContain("Nothing is posted publicly");
   const id = /@([0-9a-f]{16})/.exec(submitted.text)![1]!;
 
   // The queue row is the renderable one: announced (notified) and next for the running server.

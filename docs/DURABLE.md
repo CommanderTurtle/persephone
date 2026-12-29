@@ -321,6 +321,22 @@ identity both ends derive from the same wish directory. Mid-render wishes at the
 belong to whichever store created them — the queue-era rows stay where they are, and the live
 view (§ next) is what will let readers stop asking `requests.sqlite`.
 
+**2026-12-29: the wish app is fully on the spine**, and two migration leftovers closed with it.
+The Discord press's `confirm()` still published the star line queue-style beside the task's
+announce phase — every wish announced twice; the press now only confirms, and `drive` (already
+the worker's gate) is the single flag for "no task phases here": only the Queue fallback shape
+publishes, and a ledger-backed store must pass `drive: false` or a stray worker silently runs
+none of its wishes. A refused post — Discord weather, not a verdict — used to fault the phase
+and freeze the wish in-process until the next restart; announce and deliver now sleep on the
+journal with capped backoff (3s, doubling to a minute) at the phase boundary: a transient 500
+heals itself, a deaf room never spends the GPU, and the live view shows the wish waiting rather
+than stuck. The MCP's receipt text now states the spine's truth: the server drives an `mcp:` wish
+through the same task as any channel wish, and only public posting is skipped — as it always was
+(`publish` ignores the synthetic channel) — with the tool result, the shelf path and the `@id` as
+the delivery. `ledger.test.ts`
+pins one announcement per wish (including through a refused first post) and zero renders for a
+room that never heard one.
+
 ## 10. Live view, journal-as-archive, and the multi-host call (2026-12-28, landed)
 
 The live view from §9 exists on both stores. `Ledger.window` and `WishLedger.window` page one

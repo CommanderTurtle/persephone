@@ -332,7 +332,10 @@ export class Queue {
 export interface WishStore {
   onDiscard?: (body: Draft) => unknown;
   // A ledger-backed store's wishes are driven by their tasks, not by a poller: `drive === false`
-  // means the app should not start its worker loop.
+  // means the app should not start its worker loop. A ledger-backed store must set it: a worker
+  // left running polls `requests.sqlite`, which the ledger never writes, and silently runs no
+  // wishes — the flag is the one source of truth for "no task phases here", shared with the
+  // announcement gate in the button flow.
   drive?: boolean;
   bind?(bot: string, guild: string, app: string): void;
   active(p: Person, id?: string): Ticket | undefined | Promise<Ticket | undefined>;
