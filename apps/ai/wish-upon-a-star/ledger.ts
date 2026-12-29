@@ -106,6 +106,18 @@ export function ledgerRunners(
         submitted: Date.now(),
         error: null,
       } as unknown as Ticket;
+      // Files under `output/<id>.*` belong to this wish alone — the id names them.
+      const landed = () =>
+        ["png", "jpg", "webp"]
+          .map((ext) => "output/" + env.id + "." + ext)
+          .filter((key) => {
+            try {
+              shelfFile(dir, key);
+              return true;
+            } catch {
+              return false;
+            }
+          });
       try {
         outputOf(c);
         let warned = false;
@@ -133,20 +145,18 @@ export function ledgerRunners(
           },
         );
       } catch (e) {
+        // A refused local chain is not a failed wish: the pane handoff or the monitor can lose
+        // its socket a breath after a long render finishes. Check the disk first — files under
+        // `output/<id>.*` belong to this wish alone, the id names them, and pixels that are
+        // there have been paid for. The queue's worker posted before any late abort could
+        // reach the delivery; the spine keeps that promise with this scan.
+        const done = landed();
+        if (done.length) return { files: done, failed: false };
         // The reason belongs in the entry, not the room; `post` turns it into the configured
         // failure line, so a failed wish still answers the press that started it.
         return { files: [], note: (e as Error)?.message ?? String(e), failed: true };
       }
-      const files = ["png", "jpg", "webp"]
-        .map((ext) => "output/" + env.id + "." + ext)
-        .filter((key) => {
-          try {
-            shelfFile(dir, key);
-            return true;
-          } catch {
-            return false;
-          }
-        });
+      const files = landed();
       if (!files.length) return { files: [], note: "Rendered nothing", failed: true };
       return { files, failed: false };
     },
