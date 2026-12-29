@@ -398,7 +398,23 @@ export class Ledger {
   /** Re-run anything a previous process left unfinished, and land its commits before new work. */
   async ready(): Promise<void> {
     this.harness.resume();
-    await this.harness.waitForIdle(context);
+    // Everything that can still finish — running, waiting, even a slow phase — settles first.
+    // The one exception is a task parked in a retry sleep: it is waiting on the outside world,
+    // and at startup that world is usually this very server, so waiting for it behind `ready()`
+    // would deadlock boot behind the work it is waiting for. Parked work stays on the journal;
+    // the driver wakes it on its own backoff, and the channel chain keeps its place in order.
+    const deadline = Date.now() + 20_000;
+    for (;;) {
+      if (!(await this.harness.inspect(context)).tasks.some((task) => task.state.kind !== "sleeping")) return;
+      if (Date.now() >= deadline) {
+        // A chain head parked in sleep leaves everything behind it `waiting`, and a dead outside
+        // world can keep that shape forever — booting is worth more than waiting, so the chain
+        // and the backoff finish the job while the server already serves.
+        console.log("Durable recovery still in flight after 20s; serving anyway — the task chain keeps recovery ahead of new work.");
+        return;
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    }
   }
 
   async close(): Promise<void> {
@@ -753,6 +769,28 @@ export class WishLedger {
               await runners.announce(body, externalId, runtime.signal);
             } catch (e) {
               if (runtime.signal.aborted) throw e; // a stop is not a refusal: leave the phase pending
+              if (tries >= 5) {
+                // Five refusals and the room is verdict: end the wish before the GPU in exactly
+                // the shape a refused render ends it — a failed output entry, the configured
+                // fail line through `deliver` — so the wish closes readably and the channel's
+                // chain moves on. An unpostable head must not wedge a channel forever.
+                await runtime.commit(
+                  async (tx) => {
+                    const record = await tx.appendEntry(task.conversationId, {
+                      kind: "gw.outbound",
+                      data: { externalId, at: Date.now(), files: [], note: "The room never heard this wish.", failed: true } satisfies WishOutput,
+                    });
+                    const doc = await tx.doc(Wishes, task.conversationId);
+                    doc.claimed[`${externalId}:rendered`] = "e:" + record.id;
+                    return {
+                      status: "running",
+                      checkpoint: { phase: "deliver", entry: record.id, files: [], note: "The room never heard this wish.", failed: true },
+                    };
+                  },
+                  taskContext,
+                );
+                return;
+              }
               await runtime.sleepUntil(postRetryAt(tries), { phase: "announce", tries: tries + 1 }, taskContext);
               return;
             }
@@ -832,6 +870,31 @@ export class WishLedger {
           } catch (e) {
             if (runtime.signal.aborted) throw e; // mid-stop: the owed post resumes from the journal
             const tries = checkpoint.tries ?? 0;
+            if (tries >= 5) {
+              // Five refusals and the post is verdict: the journal and the shelf keep the paid
+              // answer, the wish closes, and the next wish in the channel is not chained behind
+              // a dead room forever — the queue never wedged a channel either.
+              console.error("Room refused the delivery of @" + task.input.externalId + " five times; closing the wish unposted.");
+              await runtime.commit(
+                async (tx) => {
+                  const doc = await tx.doc(Wishes, task.conversationId);
+                  doc.claimed[`${task.input.externalId}:delivered`] = "e:" + checkpoint.entry;
+                  return {
+                    status: "terminal",
+                    outcome: {
+                      status: "completed",
+                      result: {
+                        files: checkpoint.files,
+                        ...(checkpoint.note === undefined ? {} : { note: checkpoint.note }),
+                        failed: checkpoint.failed,
+                      },
+                    },
+                  };
+                },
+                taskContext,
+              );
+              return;
+            }
             await runtime.sleepUntil(postRetryAt(tries), { ...checkpoint, tries: tries + 1 }, taskContext);
             return;
           }
@@ -868,10 +931,24 @@ export class WishLedger {
     return ledger;
   }
 
-  /** Re-run whatever the last process left mid-wish, landing its commits before new intake. */
+  /** Re-run whatever the last process left mid-wish, landing its commits before new intake.
+   *  A task parked in a retry sleep waits for the outside world, not for us: it is left on the
+   *  journal, wakes on its backoff, and the channel chain still renders it in order — see
+   *  `Ledger.ready`, which shares this rule for the same reason. */
   async ready(): Promise<void> {
     this.harness.resume();
-    await this.harness.waitForIdle(context);
+    const deadline = Date.now() + 20_000;
+    for (;;) {
+      if (!(await this.harness.inspect(context)).tasks.some((task) => task.state.kind !== "sleeping")) return;
+      if (Date.now() >= deadline) {
+        // A chain head parked in sleep leaves everything behind it `waiting`, and a dead outside
+        // world can keep that shape forever — booting is worth more than waiting, so the chain
+        // and the backoff finish the job while the server already serves.
+        console.log("Durable recovery still in flight after 20s; serving anyway — the task chain keeps recovery ahead of new work.");
+        return;
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    }
   }
 
   async close(): Promise<void> {
