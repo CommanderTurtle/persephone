@@ -20,7 +20,7 @@ import { resolve } from "node:path";
 import { z } from "zod";
 import { secret } from "../../persephone/src/config.ts";
 import { privateDir } from "../../persephone/src/state.ts";
-import { code, Notice, Queue, type Person, type Ticket, type WishStore } from "./queue.ts";
+import { code, Notice, Queue, type Person, type Ticket } from "./queue.ts";
 
 export const snowflake = z.string().regex(/^\d{1,20}$/);
 export const common = {
@@ -131,25 +131,25 @@ export function preview(t: Ticket, suggest: boolean, extra = ""): Reply {
   }
   return { ...prompt, components: controls(t, suggest) };
 }
-export async function current(i: Hit, queue: WishStore) {
+export function current(i: Hit, queue: Queue) {
   if (!i.isChatInputCommand()) {
     const [action, ...rest] = i.customId.split(":");
     const ref = rest.pop();
     if (!ref || !action) throw new Notice("Expired control.");
-    return { action, t: await queue.owned(person(i), ref), text: i.isModalSubmit() ? i.fields.getTextInputValue("text") : undefined };
+    return { action, t: queue.owned(person(i), ref), text: i.isModalSubmit() ? i.fields.getTextInputValue("text") : undefined };
   }
-  const t = await queue.active(person(i), i.options.getString("id") ?? undefined);
+  const t = queue.active(person(i), i.options.getString("id") ?? undefined);
   if (!t) throw new Notice("No open request from you in this channel.");
   return { action: i.commandName, t };
 }
-export async function edit(i: Hit, t: Ticket, queue: WishStore, queued = false) {
+export function edit(i: Hit, t: Ticket, queue: Queue, queued = false) {
   if (i.isChatInputCommand()) {
     const { suggestion: _, ...body } = t.body;
-    return await queue.edit(t, { ...body, prompt: body.prompt + "\n" + i.options.getString("prompt", true) }, queued);
+    return queue.edit(t, { ...body, prompt: body.prompt + "\n" + i.options.getString("prompt", true) }, queued);
   }
   if (!t.body.suggestion) throw new Notice("No suggestion to apply.");
   const { suggestion, ...body } = t.body;
-  return await queue.edit(t, { ...body, prompt: suggestion });
+  return queue.edit(t, { ...body, prompt: suggestion });
 }
 export async function publish(client: Client, t: Ticket, channels: string[], payload: MessageCreateOptions) {
   // The MCP front end delivers from the shelf: a wish addressed to a synthetic `mcp:` channel is
@@ -199,23 +199,20 @@ type Bot = {
   // and the interaction is never deferred. Returning false defers as usual.
   modal?(i: Hit): Promise<boolean>;
   worker?(): Promise<void>;
-  close?(): void | Promise<void>;
+  close?(): void;
 };
 type Scope = { token_env: string; guild_id: string; channels: string[] };
 export async function connect(
   scope: Scope,
   dir: string,
-  build: (client: Client, q: WishStore, signal: AbortSignal) => Bot | Promise<Bot>,
-  // A server that has moved to the durable spine passes its ledger-backed store; everyone else
-  // keeps the requests.sqlite queue, which answers the same questions synchronously.
-  store?: WishStore,
+  build: (client: Client, q: Queue, signal: AbortSignal) => Bot,
 ) {
   const client = new Client({
     intents: [GatewayIntentBits.Guilds],
     allowedMentions: { parse: [] },
     rest: { timeout: 30000 },
   });
-  const queue = store ?? new Queue(dir);
+  const queue = new Queue(dir);
   const stop = new AbortController();
   const pending = new Set<Promise<void>>();
   let bot: Bot | undefined;
@@ -223,8 +220,8 @@ export async function connect(
     stop.abort();
     await Promise.allSettled([...pending]);
     await client.destroy();
-    await Promise.resolve(bot?.close?.());
-    await Promise.resolve(queue.close());
+    bot?.close?.();
+    queue.close();
   };
   // One hidden dialog per person per channel. Every press answers in a fresh message, so the dialog
   // it replaces is deleted instead of stacking under the last answer: ephemerals do fade on their
@@ -296,9 +293,9 @@ export async function connect(
     client.on(Events.Error, () => console.error("Discord connection error"));
     await client.login(secret(scope.token_env));
     if (!client.isReady()) await once(client, Events.ClientReady, { signal: AbortSignal.timeout(30000) });
-    const app = await build(client, queue, stop.signal);
+    const app = build(client, queue, stop.signal);
     bot = app;
-    queue.bind?.(client.user!.id, scope.guild_id, app.commands[0]!.toJSON().name);
+    queue.bind(client.user!.id, scope.guild_id, app.commands[0]!.toJSON().name);
     queue.prune();
     for (const cmd of app.commands) await client.application!.commands.create(cmd.toJSON(), scope.guild_id);
     client.on(Events.InteractionCreate, (i) => {

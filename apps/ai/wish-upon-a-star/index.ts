@@ -1,5 +1,6 @@
-import { join, resolve } from "node:path";
-import { existsSync, rmSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { resolve } from "node:path";
+import { statSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   ActionRowBuilder,
@@ -31,13 +32,12 @@ import {
   type Hit,
   type Reply,
 } from "../shared/discord.ts";
-import { Notice, tag, validatePrompt, type Draft, type Person, type Ticket, type WishStore } from "../shared/queue.ts";
+import { Notice, Queue, tag, validatePrompt, type Draft, type Person, type Ticket } from "../shared/queue.ts";
 import type { Message } from "../../persephone/src/platform.ts";
 import {
   config,
   isadmin,
   patched,
-  policyOf,
   routerOf,
   stepsFor,
   stored,
@@ -46,9 +46,6 @@ import {
   type Step,
   type Workflow,
 } from "./config.ts";
-import { transcriptRoute, WishLedger } from "../../persephone/src/dura.ts";
-import { LedgerWish, ledgerRunners } from "./ledger.ts";
-import { unserveHost } from "./mcp/host.ts";
 import { recoverSupervisor, supervise } from "./supervisor/index.ts";
 import { discardUpload, initShelf, lookup, outputOf, render, shelfFile, shelve } from "./shelf.ts";
 
@@ -131,11 +128,11 @@ export function isOffered(step: Step, label: string) {
   return (step.kind === "choice" && step.default === label) || (step.kind === "seed" && label === step.default_label);
 }
 
-export async function wish(
+export function wish(
   c: Settings,
   dir: string,
   client: Client,
-  q: WishStore,
+  q: Queue,
   signal: AbortSignal,
   advisor: Pick<Advisor, "review" | "gate" | "enhance" | "close">,
   superviseJob = supervise,
@@ -144,7 +141,7 @@ export async function wish(
   q.onDiscard = (body) => discardUpload(dir, body.input);
   // A wish that survived the last process has no worker now: it would answer every /wish with
   // "already queued" forever. Clear it, and say so, before anyone can press anything.
-  const left = await q.abandon();
+  const left = q.abandon();
   if (left) console.log("wish: cleared " + left + " wish" + (left === 1 ? "" : "es") + " left open by an earlier run.");
   let waiting: { id: string; cancel: AbortController } | undefined;
 
@@ -226,7 +223,7 @@ export async function wish(
     let step = open[0]!;
     let now = t;
     if (step.kind === "seed" && !(t.body.rolls?.length ?? 0)) {
-      now = await q.edit(t, { ...t.body, rolls: Array.from({ length: step.rolls }, roll) });
+      now = q.edit(t, { ...t.body, rolls: Array.from({ length: step.rolls }, roll) });
       step = { ...step };
     }
     const view = shown(now, "Answer the question below.");
@@ -261,12 +258,12 @@ export async function wish(
     return { ...view, components: [...rows, ...givingUp(now)] };
   }
 
-  async function record(t: Ticket, step: Step, value: string) {
-    return await recordAnswer(c, q, t, step, value);
+  function record(t: Ticket, step: Step, value: string) {
+    return recordAnswer(c, q, t, step, value);
   }
 
-  async function adopted(t: Ticket, prompt: string) {
-    return await q.edit(t, adoptedBody(t, prompt));
+  function adopted(t: Ticket, prompt: string) {
+    return q.edit(t, adoptedBody(t, prompt));
   }
 
   const stepOf = (t: Ticket, name: string) => {
@@ -276,12 +273,12 @@ export async function wish(
   };
 
   async function settle(i: ChatInputCommandInteraction, t: Ticket, restated: boolean) {
-    return ask(await q.edit(t, await settleDraft(c, advisor, question(i, wording(t.body)), t, restated, signal)));
+    return ask(q.edit(t, await settleDraft(c, advisor, question(i, wording(t.body)), t, restated, signal)));
   }
 
   async function opened(i: ChatInputCommandInteraction) {
     const p = person(i);
-    const open = await q.active(p);
+    const open = q.active(p);
     // The dead end is the complaint: name the way out beside the reason.
     if (open && open.status !== "draft") throw new Notice("Your wish is already queued. Use /status, or /cancel to start over.");
     const prompt = validatePrompt(i.options.getString("prompt", true));
@@ -292,7 +289,7 @@ export async function wish(
       open && !i.options.getAttachment("image") && !i.options.getString("tag") && open.body.route
         ? answered(open, c.workflows[open.body.route]!).at(0)
         : undefined;
-    if (open && waiting?.kind === "text") return { t: await record(open, waiting, prompt), restated: false, answered: true };
+    if (open && waiting?.kind === "text") return { t: record(open, waiting, prompt), restated: false, answered: true };
     if (open?.body.route && open.body.stage !== "restatement")
       throw new Notice("Answer the open question, or /cancel the draft first.");
     const upload = i.options.getAttachment("image");
@@ -310,7 +307,7 @@ export async function wish(
       body = { ...rest, prompt, options: {} };
     } else body = { prompt, policy, options: {}, stage: "restatement" };
     if (named) {
-      if (!await q.published(named, p)) throw new Notice("Use an image tag published in this channel.");
+      if (!q.published(named, p)) throw new Notice("Use an image tag published in this channel.");
       body.input = lookup(dir, named);
     }
     if (upload) {
@@ -319,20 +316,19 @@ export async function wish(
       if (body.input?.startsWith("input/")) discardUpload(dir, body.input);
       body.input = saved;
     }
-    return { t: open ? await q.edit(open, body) : await q.create(p, body), restated: open?.body.stage === "restatement", answered: false };
+    return { t: open ? q.edit(open, body) : q.create(p, body), restated: open?.body.stage === "restatement", answered: false };
   }
 
   async function confirm(i: Hit, t: Ticket) {
     const route = await confirmReady(c, q, person(i), advisor, question(i, wording(t.body)), t, signal);
-    const submitted = await q.submit(t, t.body.route!, route.weekly);
-    // The store that drives its own tasks announces from the task's announce phase: the post
-    // comes from the journal, survives a crash, precedes every render, and retries until it
-    // lands. The press used to post it as well — that is the double announcement. `drive` is
-    // the single flag for "no task phase exists here" (the worker gate reads the same one), so
-    // only the undriven Queue store announces from the press.
-    if (q.drive !== false)
+    const submitted = q.submit(t, t.body.route!, route.weekly);
+    try {
       await publish(client, t, c.channels, { content: "<@" + t.user + "> " + route.post.start });
-    await q.notified(submitted);
+    } catch {
+      q.move(submitted, "failed", "the announcement could not be posted, so no render started");
+      throw new Notice("Could not announce your wish. No render started.");
+    }
+    q.notified(submitted);
     // Whether Basalt is free right now is not known here, so nothing is promised:
     // the wish is in, and the result arrives as its own post.
     // The public post is the answer to this press, so the hidden dialog is deleted with it rather
@@ -349,34 +345,34 @@ export async function wish(
       if (filled) return ask(t);
       return settle(i, t, restated);
     }
-    const { action, t, text } = await current(i, q);
+    const { action, t, text } = current(i, q);
     if (action === "status") return ask(t);
     if (action === "cancel") {
-      await q.move(t, "cancelled");
+      q.move(t, "cancelled");
       if (waiting?.id === t.id) waiting.cancel.abort();
       return { content: "Wish cancelled." };
     }
     if (t.status !== "draft" || t.body.policy !== policy)
       throw new Notice("This draft is no longer current. Use /status or /cancel.");
-    if (action === "append") return ask(await edit(i, t, q));
+    if (action === "append") return ask(edit(i, t, q));
     // The three doors at the wording checkpoint. `wrote` is the field's submit; an empty field keeps
     // the wisher's own wording, which is what the field said an empty one would do.
-    if (action === "keep") return ask(await adopted(t, t.body.prompt));
+    if (action === "keep") return ask(adopted(t, t.body.prompt));
     if (action === "use") {
       if (!t.body.suggestion) throw new Notice("There is no suggestion to use.");
-      return ask(await adopted(t, t.body.suggestion));
+      return ask(adopted(t, t.body.suggestion));
     }
-    if (action === "wrote") return ask(await adopted(t, (text ?? "").trim() || t.body.prompt));
+    if (action === "wrote") return ask(adopted(t, (text ?? "").trim() || t.body.prompt));
     if (i.isChatInputCommand()) throw new Notice("Unknown action.");
     const { step, value } = control(i.customId);
     if (action === "confirm") return confirm(i, t);
     if (action === "roll") {
       const rolled = stepOf(t, step);
       if (rolled.kind !== "seed") throw new Notice("That question is no longer configured.");
-      return ask(await q.edit(t, { ...t.body, rolls: Array.from({ length: rolled.rolls }, roll) }));
+      return ask(q.edit(t, { ...t.body, rolls: Array.from({ length: rolled.rolls }, roll) }));
     }
     if (action === "pick" || action === "seed" || action === "fill")
-      return ask(await record(t, stepOf(t, step), action === "fill" ? (text ?? "").trim() : (value ?? "")));
+      return ask(record(t, stepOf(t, step), action === "fill" ? (text ?? "").trim() : (value ?? "")));
     throw new Notice("Unknown action.");
   }
 
@@ -408,7 +404,7 @@ export async function wish(
     try {
       const { action, step } = control(i.customId);
       if (action !== "ask" && action !== "write") return false;
-      const t = await q.owned(person(i), i.customId.split(":").pop()!);
+      const t = q.owned(person(i), i.customId.split(":").pop()!);
       // Look the question up inside the same guard: a step dropped from the YAML after the dialog was
       // drawn is exactly as expired as a stale id, and the deferred path is the one holding a sentence
       // for it. Reading it outside would throw before anything at all could be replied to.
@@ -446,15 +442,15 @@ export async function wish(
         AbortSignal.any([signal, cancel.signal]),
         async (deadline) => {
           deadline.throwIfAborted();
-          job = await q.move(t, "running");
+          job = q.move(t, "running");
           await render(c, dir, route, job, deadline, async (data, name) => {
             deadline.throwIfAborted();
-            job = await q.move(job, "sending");
+            job = q.move(job, "sending");
             await publish(client, t, c.channels, {
               content: "<@" + t.user + "> " + route.post.end + "\n`@" + t.id + "`",
               files: [{ attachment: data, name }],
             });
-            job = await q.move(job, "sent");
+            job = q.move(job, "sent");
           });
         },
         c.comfy_dir,
@@ -474,7 +470,7 @@ export async function wish(
       );
     } catch (e) {
       if (cancel.signal.aborted) return;
-      const status = await q.get(t.id);
+      const status = q.get(t.id);
       // `sent` is terminal: nothing leaves it, so an error raised after the post is a late hiccup — a
       // supervisor retry colliding with the delivery, or a call that outlived it — while the picture is
       // already in the channel. Re-throwing here ended the worker, and a stopped worker stops every
@@ -485,7 +481,7 @@ export async function wish(
       }
       if (signal.aborted && status.status === "queued") return;
       const reason = (e as Error)?.message ?? String(e);
-      await q.move(status, "failed", reason);
+      q.move(status, "failed", reason);
       // The wisher pressed something and their own announcement was the reply, so a render that gave
       // up in silence looks exactly like a render still running — which is how "it succeeded but
       // nothing was posted" reads from the channel. The reason stays out of the room (it is for the
@@ -510,10 +506,10 @@ export async function wish(
 
   async function worker() {
     for (const status of ["running", "sending", "queued"] as const)
-      for (const job of await q.pending(status, status === "queued", 10000, c.guild_id))
-          await q.move(job, "failed", "the bot stopped before this wish finished");
+      for (const job of q.pending(status, status === "queued", 10000, c.guild_id))
+          q.move(job, "failed", "the bot stopped before this wish finished");
     while (!signal.aborted) {
-      const job = await q.next(c.guild_id);
+      const job = q.next(c.guild_id);
       if (job) {
         // `run` absorbs every failure of the wish itself; what still escapes is a bookkeeping collision
         // after the fact — the ticket left its status while the render was failing, so the move to
@@ -532,22 +528,15 @@ export async function wish(
     const p = person(i);
     const target = i.options.getUser("user");
     const who: Person = target ? { user: target.id, guild: p.guild, channel: p.channel } : p;
-    const standing = await Promise.all(
-      Object.entries(c.workflows).map(async ([name, route]) => {
-        return [route.weekly, await q.weekly(who, name), name + " wishes this week"] as const;
-      }),
+    const standing = Object.entries(c.workflows).map(
+      (entry) => [entry[1].weekly, q.weekly(who, entry[0]), entry[0] + " wishes this week"] as const,
     );
-    if (c.rate)
-      standing.unshift([
-        c.rate.max_per_window,
-        await q.recent(who, c.rate.minutes),
-        "wishes in the last " + c.rate.minutes + " minutes",
-      ] as const);
+    if (c.rate) standing.unshift([c.rate.max_per_window, q.recent(who, c.rate.minutes), "wishes in the last " + c.rate.minutes + " minutes"] as const);
     const said = standing.map((limit) => limit[1] + " of " + limit[0] + " " + limit[2]).join(", ");
     if (!target) return { content: "Your usage: " + said + "." };
     if (!isadmin(c, i.user.id, i.user.username))
       throw new Notice("Only the configured admins can clear somebody else's usage.");
-    await q.reset(who);
+    q.reset(who);
     // Said out loud because it is the whole point of the command: this much stopped counting, and no
     // wish, picture or `@id` anywhere was touched to do it.
     return { content: "<@" + target.id + "> starts from zero. That was " + said + " — nothing was deleted." };
@@ -557,13 +546,12 @@ export async function wish(
     commands: [wishCommand(c), limitsCommand(), ...draftCommands()],
     handle,
     modal,
-    // A ledger-backed store drives its wishes from their tasks; the poller only belongs to the queue.
-    ...(q.drive === false ? {} : { worker }),
+    worker,
     step: run,
     // Stopping is the other half of the same rule: an unfinished wish dies with this process, so it
     // is cancelled on the way out rather than left for the next one to trip over.
-    close: async () => {
-      await q.abandon();
+    close: () => {
+      q.abandon();
       advisor.close();
     },
   };
@@ -583,6 +571,10 @@ export const wording = (d: Draft) =>
   [d.prompt, d.route ? "workflow: " + d.route : "", ...Object.entries(d.options ?? {}).map(([n, v]) => n + ": " + v)]
     .filter(Boolean)
     .join("\n");
+
+// The answers must have been asked under this file: a draft whose YAML changed underneath it is no
+// longer current, exactly as if its question had been deleted.
+export const policyOf = (c: Settings) => createHash("sha256").update(JSON.stringify(c.workflows)).digest("hex");
 
 // The questions still worth asking, given what has already been answered or left as-is.
 export const openSteps = (t: Ticket, route: Workflow) => {
@@ -611,7 +603,7 @@ export function chosenValue(step: Step, value: string) {
 // Record one answer: choosing the workflow's own default answers the question without writing
 // anything, and an answer that switches a conditional branch off drops whatever was answered,
 // or defaulted, inside it.
-export async function recordAnswer(c: Settings, q: WishStore, t: Ticket, step: Step, value: string) {
+export function recordAnswer(c: Settings, q: Queue, t: Ticket, step: Step, value: string) {
   const route = t.body.route ? c.workflows[t.body.route] : undefined;
   if (!route) throw new Notice("This draft has no workflow yet.");
   if (t.body.stage !== "wizard") throw new Notice("Nothing is open to answer yet. Settle the wording above first.");
@@ -627,7 +619,7 @@ export async function recordAnswer(c: Settings, q: WishStore, t: Ticket, step: S
     delete options[other.name];
     done.delete(other.name);
   }
-  return await q.edit(t, { ...t.body, options, done: [...done], stage: "wizard" });
+  return q.edit(t, { ...t.body, options, done: [...done], stage: "wizard" });
 }
 
 // Whatever wording wins the checkpoint becomes the wish: the questions open from it.
@@ -680,7 +672,7 @@ export async function settleDraft(
 // the queue entry that follow are the front end's own.
 export async function confirmReady(
   c: Settings,
-  q: WishStore,
+  q: Queue,
   who: Person,
   advisor: Pick<Advisor, "gate">,
   msg: Message,
@@ -690,14 +682,14 @@ export async function confirmReady(
   const route = t.body.route ? c.workflows[t.body.route] : undefined;
   if (!route) throw new Notice("This draft has no workflow yet.");
   if (openSteps(t, route).length) throw new Notice("Answer the open question first.");
-  if (c.rate && await q.recent(who, c.rate.minutes) >= c.rate.max_per_window)
+  if (c.rate && q.recent(who, c.rate.minutes) >= c.rate.max_per_window)
     throw new Notice(`No more than ${c.rate.max_per_window} wishes per ${c.rate.minutes} minutes.`);
   if (t.body.gated !== t.body.prompt) await advisor.gate(msg, signal);
   outputOf(c);
   return route;
 }
 
-export async function start(cfg: Settings, directory: string, yamlPath?: string) {
+export async function start(cfg: Settings, directory: string) {
   const c = { ...cfg, comfy_dir: resolve(directory, cfg.comfy_dir) };
   // A previous interruption may have left Comfy running. Repair a verified
   // handoff before depending on Discord, the advisor or a valid workflow.
@@ -705,49 +697,8 @@ export async function start(cfg: Settings, directory: string, yamlPath?: string)
   check(cfg, directory);
   const dir = root(directory, cfg.state_dir, "persephone-wish-shelf");
   initShelf(dir);
-  // The wish file is the pointer for the MCP front end too; the launcher hands it over whole.
-  const file = yamlPath ?? join(directory, "wish.yaml");
-  const advisor = new Advisor(readAdapter(c.advisor, directory, c.token_env), dir);
-  // The durable spine: one database per wish store under the shelf, claimed intake and one
-  // chained render task per wish. `say` is the door to the room; it needs Discord, which the
-  // connect callback supplies before the ledger's resume posts anything.
-  let poster: Client | undefined;
-  const ledger = await WishLedger.open(dir, ledgerRunners(c, dir, async (env, payload) => {
-    if (!poster) throw new Notice("Discord is not connected yet.");
-    await publish(poster, env as unknown as Ticket, c.channels, payload);
-  }));
-  return connect(
-    c,
-    dir,
-    async (client, q, signal) => {
-      poster = client;
-      // Crash recovery first: whatever survived lands its commits before new intake can answer.
-      await ledger.ready();
-      const host = unserveHost(c, dir, q, advisor, signal, file);
-      const socketPath = join(dir, "unserve.sock");
-      if (existsSync(socketPath)) rmSync(socketPath); // a dead server's socket file would refuse the bind
-      const io = Bun.serve({
-        unix: socketPath,
-        fetch: async (req) => {
-          // The live view lives on the same door: a reader asks for a room's transcript and
-          // re-reads from its last cursor — the journal is the buffer, so a lost touch between
-          // polls costs nothing but the wait.
-          const url = new URL(req.url);
-          if (req.method === "GET" && url.pathname === "/transcript") return await transcriptRoute(ledger, url);
-          const msg = await req.json().catch(() => null);
-          const answer = msg ? await host.handle(msg) : null;
-          return new Response(answer === null ? "" : JSON.stringify(answer));
-        },
-      });
-      const bot = await wish(c, dir, client, q, signal, advisor);
-      const earlier = bot.close;
-      bot.close = async () => {
-        await earlier?.();
-        io.stop(true);
-      };
-      return bot;
-    },
-    new LedgerWish(ledger, dir),
+  return connect(c, dir, (client, q, signal) =>
+    wish(c, dir, client, q, signal, new Advisor(readAdapter(c.advisor, directory, c.token_env), dir)),
   );
 }
 

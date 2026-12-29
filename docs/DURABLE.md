@@ -337,6 +337,16 @@ the delivery. `ledger.test.ts`
 pins one announcement per wish (including through a refused first post) and zero renders for a
 room that never heard one.
 
+**2026-12-29: the wish store rolled back to the Queue (v.1.4.2).** In production the spine wish
+store kept failing to post, and each fix (post-order, retry sleep, boot gating, give-up) opened
+a failure case the Queue never had. `apps/ai/wish-upon-a-star` — with the async-aware shared
+seams (`queue.ts`, `discord.ts`) and the queue-era MCP — is restored to `ca8a147` (v.1.2.0),
+with the `llm_*` schema-key rename re-landed so current wish files parse unchanged. The spine
+code stays in `dura.ts`, now used only by the messaging ledger; the wish app is one stable,
+understandable path again: SQLite claims, the worker loop, the post inside render. §9's design
+analysis above stays true as history — the ledger primitives were not the problem, the
+outside-world ordering around them was, and this app never needed them.
+
 ## 10. Live view, journal-as-archive, and the multi-host call (2026-12-28, landed)
 
 The live view from §9 exists on both stores. `Ledger.window` and `WishLedger.window` page one

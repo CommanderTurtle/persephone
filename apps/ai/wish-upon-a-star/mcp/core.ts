@@ -16,24 +16,33 @@ import { join, resolve } from "node:path";
 import { YAML } from "bun";
 import type { Advisor } from "../../shared/advisor.ts";
 import type { Message } from "../../../persephone/src/platform.ts";
-import { Notice, tag, validatePrompt, type Draft, type Person, type Ticket, type WishStore } from "../../shared/queue.ts";
-import { adoptedBody, confirmReady, isOffered, openSteps, recordAnswer, roll, settleDraft, wording } from "../index.ts";
-import { config as wishConfig, policyOf, type Settings, type Step, type Workflow } from "../config.ts";
+import { Notice, tag, validatePrompt, type Draft, type Person, type Queue, type Ticket } from "../../shared/queue.ts";
+import {
+  adoptedBody,
+  confirmReady,
+  isOffered,
+  openSteps,
+  policyOf,
+  recordAnswer,
+  roll,
+  settleDraft,
+  wording,
+} from "../index.ts";
+import { config as wishConfig, type Settings, type Step, type Workflow } from "../config.ts";
 import { discardUpload, imageType, lookup, shelve, shelfFile } from "../shelf.ts";
 
 export type ToolResult = { text: string; isError?: boolean };
 
 const codeOf = (t: Ticket) => t.id + "." + t.rev;
 
-/** The stable identity of one MCP front end: same machine, same user, same wish directory — same wisher. */
+/** The stable identity of one MCP front end: same machine, same user, same wish file — same wisher. */
 // Derived from the machine and the OS user through node, not through the environment: an MCP
 // server started by a daemon may not carry a login shell's `HOSTNAME`/`USER`, and an identity
-// that drifts with the spawn environment is not the same wisher twice — so the hash takes only
-// these three, and the wish server and the relay derive it from the same pointer.
-export const mcpIdentity = (configDir: string) =>
+// that drifts with the spawn environment is not the same wisher twice.
+export const mcpIdentity = (yamlPath: string) =>
   "mcp:" +
   createHash("sha256")
-    .update([hostname(), userInfo().username, resolve(configDir)].join("\0"))
+    .update([hostname(), userInfo().username, resolve(yamlPath)].join("\0"))
     .digest("hex")
     .slice(0, 12);
 
@@ -52,7 +61,7 @@ export function openWishFile(yamlPath: string): Settings {
 export function unserve(
   c: Settings,
   dir: string,
-  q: WishStore,
+  q: Queue,
   advisor: Pick<Advisor, "review" | "gate" | "enhance" | "close">,
   signal: AbortSignal,
   uid: string,
@@ -87,26 +96,17 @@ export function unserve(
     return step;
   };
 
-  const standing = async () => {
-    const limits = await Promise.all(
-      Object.entries(c.workflows).map(async ([name, route]) => {
-        return (await q.weekly(who, name)) + " of " + route.weekly + " " + name + " wishes this week";
-      }),
+  const standing = () => {
+    const limits = Object.entries(c.workflows).map(
+      (entry) => q.weekly(who, entry[0]) + " of " + entry[1].weekly + " " + entry[0] + " wishes this week",
     );
     if (c.rate)
-      limits.unshift(
-        (await q.recent(who, c.rate.minutes)) +
-          " of " +
-          c.rate.max_per_window +
-          " wishes in the last " +
-          c.rate.minutes +
-          " minutes",
-      );
+      limits.unshift(q.recent(who, c.rate.minutes) + " of " + c.rate.max_per_window + " wishes in the last " + c.rate.minutes + " minutes");
     return "Your usage: " + limits.join(", ") + ".";
   };
 
   /** The tool-result twin of the bot's dialog: same facts, same buttons, spelled in plain text. */
-  async function view(t: Ticket): Promise<string> {
+  function view(t: Ticket): string {
     const lines = ["Wish `@" + t.id + "`", ""];
     if (t.body.input) lines.push("Image: " + shelfFile(dir, t.body.input) + " (this is what the workflow is handed)");
     lines.push("Prompt:", t.body.prompt, "");
@@ -120,8 +120,8 @@ export function unserve(
         t,
         lines
           .concat(
-            "Status: " + t.status + (t.status === "queued" ? " (queue position " + await q.position(t) + ")" : "") +
-              " — the running wish server is rendering it; its result lands on the shelf.",
+            "Status: " + t.status + (t.status === "queued" ? " (queue position " + q.position(t) + ")" : "") +
+              " — the running wish server is rendering it; its result lands on the shelf, never in a channel.",
             "",
             "Options: cancel",
           )
@@ -148,7 +148,7 @@ export function unserve(
     let step = open[0]!;
     let now = t;
     if (step.kind === "seed" && !(t.body.rolls?.length ?? 0)) {
-      now = await q.edit(t, { ...t.body, rolls: Array.from({ length: step.rolls }, roll) });
+      now = q.edit(t, { ...t.body, rolls: Array.from({ length: step.rolls }, roll) });
       step = { ...step };
     }
     const asks = lines.concat("Answer the question below.", "", "Question: " + step.question, "", "Options:");
@@ -180,14 +180,14 @@ export function unserve(
     }
   }
   async function stepTool(choose: string, code?: string): Promise<ToolResult> {
-    const t = code === undefined ? await q.active(who) : await q.active(who, code.split(".")[0]);
+    const t = code === undefined ? q.active(who) : q.active(who, code.split(".")[0]);
     if (!t) return { text: "No open wish. Call wish first.", isError: true };
     if (code !== undefined && codeOf(t) !== code)
       return { text: "That preview changed. Call wish_status for the current version.", isError: true };
     if (t.body.policy !== policy && t.status === "draft")
       return { text: "This draft is no longer current. The workflow file changed; send the wish again.", isError: true };
     if (choose.trim() === "cancel") {
-      await q.move(t, "cancelled");
+      q.move(t, "cancelled");
       return { text: "Wish cancelled." };
     }
     if (t.status !== "draft") return { text: "Your wish is already " + t.status + ". Options: cancel.", isError: true };
@@ -195,38 +195,37 @@ export function unserve(
     const tail = rest.join(":");
     switch (action) {
       case "keep":
-        return { text: await view(await q.edit(t, adoptedBody(t, t.body.prompt))) };
+        return { text: view(q.edit(t, adoptedBody(t, t.body.prompt))) };
       case "use": {
         if (!t.body.suggestion) return { text: "There is no suggestion to use.", isError: true };
-        return { text: await view(await q.edit(t, adoptedBody(t, t.body.suggestion))) };
+        return { text: view(q.edit(t, adoptedBody(t, t.body.suggestion))) };
       }
       case "rewrite":
-        return { text: await view(await q.edit(t, adoptedBody(t, tail.trim() || t.body.prompt))) };
+        return { text: view(q.edit(t, adoptedBody(t, tail.trim() || t.body.prompt))) };
       case "pick":
       case "seed":
       case "fill": {
         const name = rest[0] ?? "";
         const value = action === "fill" ? rest.slice(1).join(":") : rest[1] ?? "";
-        return { text: await view(await recordAnswer(c, q, t, stepOf(t, name), action === "fill" ? value.trim() : value)) };
+        return { text: view(recordAnswer(c, q, t, stepOf(t, name), action === "fill" ? value.trim() : value)) };
       }
       case "default":
-        return { text: await view(await recordAnswer(c, q, t, stepOf(t, rest[0] ?? ""), "")) };
+        return { text: view(recordAnswer(c, q, t, stepOf(t, rest[0] ?? ""), "")) };
       case "roll": {
         const rolled = stepOf(t, rest[0] ?? "");
         if (rolled.kind !== "seed") return { text: "That question is no longer configured.", isError: true };
-        return { text: await view(await q.edit(t, { ...t.body, rolls: Array.from({ length: rolled.rolls }, roll) })) };
+        return { text: view(q.edit(t, { ...t.body, rolls: Array.from({ length: rolled.rolls }, roll) })) };
       }
       case "done": {
         const route = await confirmReady(c, q, who, advisor, said(t), t, signal);
-        const submitted = await q.submit(t, t.body.route!, route.weekly);
-        // The server drives an admitted wish through the same durable task whether it came from
-        // a channel or from here; only the public posting is skipped for an `mcp:` wish, as it
-        // always was — this result, the shelf path, and the `@id` are the whole delivery.
-        await q.notified(submitted);
+        const submitted = q.submit(t, t.body.route!, route.weekly);
+        // The announcement is this tool result; `notified` is what lets the server's worker pick
+        // the wish up, since the queue treats an announced queued job as the renderable one.
+        q.notified(submitted);
         return {
           text:
-            "Wish submitted · `@" + submitted.id + "` — " + route.post.start + "\nQueue position " + await q.position(submitted) +
-            ". The server drives this wish exactly like a channel wish — same task, same shelf, same @id. Nothing is posted publicly for an mcp: wish: this result, the shelf path, and the @id are the delivery. Watch with wish_status." +
+            "Wish submitted · `@" + submitted.id + "` — " + route.post.start + "\nQueue position " + q.position(submitted) +
+            ". Nothing was posted anywhere: watch with wish_status, and the finished picture will be waiting on the shelf." +
             "\n\nWish code: " + codeOf(submitted),
         };
       }
@@ -245,7 +244,7 @@ export function unserve(
     }
   }
   async function wishTool(text: string, image?: string, tagRef?: string): Promise<ToolResult> {
-    const open = await q.active(who);
+    const open = q.active(who);
     if (open && open.status !== "draft")
       return { text: "Your wish is already queued. Use wish_status, or cancel to start over.", isError: true };
     const prompt = validatePrompt(text.trim().replace(/^\/wish\s+/i, ""));
@@ -257,7 +256,7 @@ export function unserve(
     // must never swallow.
     if (open && !upload && !named && open.body.route) {
       const waiting = openSteps(open, c.workflows[open.body.route]!)[0];
-      if (waiting?.kind === "text") return { text: await view(await recordAnswer(c, q, open, waiting, prompt)) };
+      if (waiting?.kind === "text") return { text: view(recordAnswer(c, q, open, waiting, prompt)) };
     }
     if (open?.body.route && open.body.stage !== "restatement")
       return { text: "Answer the open question, or cancel the draft first.", isError: true };
@@ -267,7 +266,7 @@ export function unserve(
       body = { ...rest, prompt, options: {} };
     } else body = { prompt, policy, options: {}, stage: "restatement" };
     if (named) {
-      if (!await q.published(named, who)) return { text: "Use an image tag published by this tool's own wishes.", isError: true };
+      if (!q.published(named, who)) return { text: "Use an image tag published by this tool's own wishes.", isError: true };
       body.input = lookup(dir, named);
     }
     if (upload) {
@@ -282,10 +281,10 @@ export function unserve(
       body.input = saved;
     }
     const restated = open?.body.stage === "restatement";
-    const t = open ? await q.edit(open, body) : await q.create(who, body);
+    const t = open ? q.edit(open, body) : q.create(who, body);
     // Gate and router through Jev, the type gate, and — where the workflow offers prompt help —
     // the enhancer's turn. Sending the wording again is the checkpoint, exactly as in a channel.
-    return { text: await view(await q.edit(t, await settleDraft(c, advisor, said(t), t, restated ?? false, signal))) };
+    return { text: view(q.edit(t, await settleDraft(c, advisor, said(t), t, restated ?? false, signal))) };
   }
 
   /**
@@ -301,7 +300,7 @@ export function unserve(
       .join("\n\n");
     return (
       "This tool allows you to run ComfyUI generations that have been configured.\n" +
-      "Simply make a 'wish' with the single wish tool to continue. No overthinking needed. Call a wait() once it's sent.\n\n" +
+      "Simply make a 'wish' with the single wish tool to continue. No overthinking needed.\n\n" +
       "The user's configurations are (types of wishes available):\n\n" +
       wishes
     );
@@ -312,15 +311,15 @@ export function unserve(
    * finished wish leaves the active set the moment it is `sent`, so the code from the submit
    * result keeps it addressable — the shelf path and the `@id` are the local delivery.
    */
-  async function status(code?: string): Promise<ToolResult> {
+  function status(code?: string): ToolResult {
     // The first line names the wisher, because the operator may need exactly this string in the
     // advisor profile's sender list.
-    const facts = "Wishing as " + who.user + ".\n" + (await standing());
+    const facts = "Wishing as " + who.user + ".\n" + standing();
     let t: Ticket | undefined;
     if (code !== undefined && code !== "") {
       const want = code.split(".")[0] ?? "";
       try {
-        t = await q.active(who, want) ?? await q.get(want);
+        t = q.active(who, want) ?? q.get(want);
       } catch {
         return { text: "No such wish code: " + code, isError: true };
       }
@@ -328,7 +327,7 @@ export function unserve(
       // and following a code through here opens that door for yours alone.
       if (t && (t.user !== who.user || t.guild !== who.guild))
         return { text: "That wish belongs to someone else.", isError: true };
-    } else t = await q.active(who);
+    } else t = q.active(who);
     if (!t)
       return {
         text:
@@ -336,7 +335,7 @@ export function unserve(
           "\nNo open wish. Call wish with your wording to start one" +
           (code === undefined ? ", or pass a wish code to see where its last one landed." : "."),
       };
-    let saidText = t.status === "sent" ? sentView(t) : await view(t);
+    let saidText = t.status === "sent" ? sentView(t) : view(t);
     return { text: facts + "\n\n" + saidText };
   }
 

@@ -25,7 +25,7 @@ export type Draft = {
   // they are not asked again even though no value was written for them.
   done?: string[];
 };
-export type Status = "draft" | "queued" | "running" | "sending" | "sent" | "cancelled" | "failed";
+type Status = "draft" | "queued" | "running" | "sending" | "sent" | "cancelled" | "failed";
 export type Ticket = Person & {
   id: string;
   rev: number;
@@ -322,38 +322,4 @@ export class Queue {
       >("SELECT count(*) AS n FROM jobs WHERE status IN ('queued','running','sending') AND (submitted,rowid) <= (SELECT submitted,rowid FROM jobs WHERE id=?)")
       .get(t.id)!.n;
   }
-}
-
-/**
- * Everything an app asks a wish store, with `await`-friendly answers. The queue's synchronous
- * methods slot in as readily as the durable ledger's promises — callers await either — so a
- * server can run one room on the queue and the next on the spine while the window is open.
- */
-export interface WishStore {
-  onDiscard?: (body: Draft) => unknown;
-  // A ledger-backed store's wishes are driven by their tasks, not by a poller: `drive === false`
-  // means the app should not start its worker loop. A ledger-backed store must set it: a worker
-  // left running polls `requests.sqlite`, which the ledger never writes, and silently runs no
-  // wishes — the flag is the one source of truth for "no task phases here", shared with the
-  // announcement gate in the button flow.
-  drive?: boolean;
-  bind?(bot: string, guild: string, app: string): void;
-  active(p: Person, id?: string): Ticket | undefined | Promise<Ticket | undefined>;
-  owned(p: Person, ref: string): Ticket | Promise<Ticket>;
-  get(id: string): Ticket | Promise<Ticket>;
-  create(p: Person, body: Draft): Ticket | Promise<Ticket>;
-  edit(t: Ticket, body: Draft, queued?: boolean): Ticket | Promise<Ticket>;
-  submit(t: Ticket, route: string, weekly: number, now?: number): Ticket | Promise<Ticket>;
-  notified(t: Ticket): unknown | Promise<unknown>;
-  next(guild: string): Ticket | undefined | Promise<Ticket | undefined>;
-  pending(status: Status, unnotified?: boolean, limit?: number, guild?: string): Ticket[] | Promise<Ticket[]>;
-  move(t: Ticket, next: Status, why?: string): Ticket | Promise<Ticket>;
-  abandon(): number | Promise<number>;
-  prune(now?: number): unknown | Promise<unknown>;
-  weekly(p: Person, route: string, now?: number): number | Promise<number>;
-  reset(p: Person, now?: number): unknown | Promise<unknown>;
-  recent(p: Person, minutes: number, now?: number): number | Promise<number>;
-  position(t: Ticket): number | Promise<number>;
-  published(id: string, p: Person): boolean | Promise<boolean>;
-  close(): unknown | Promise<unknown>;
 }
