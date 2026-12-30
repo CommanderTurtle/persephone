@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Persephone Monitor</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to dashboard</a>
+
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">P</div>
+        <div class="brand-copy">
+          <h1 class="brand-name">Persephone</h1>
+          <p class="brand-tag">Local operator monitor</p>
+        </div>
+      </div>
+      <div class="topbar-controls">
+        <p class="profile-line" id="profile-line">Profile unavailable</p>
+        <div class="live-indicator" id="live-indicator" data-state="unknown" role="status" aria-live="polite">
+          <span class="live-dot" aria-hidden="true"></span>
+          <span id="live-text">Waiting for telemetry</span>
+        </div>
+        <p class="updated" id="last-updated">Never updated</p>
+        <button class="button" id="refresh-button" type="button">Refresh</button>
+      </div>
+    </header>
+
+    <div class="error-banner" id="error-banner" role="alert" hidden></div>
+
+    <main class="dashboard" id="main">
+      <section class="panel hero" id="bot-panel" data-state="unknown" aria-labelledby="bot-title">
+        <div class="hero-copy">
+          <h2 class="eyebrow" id="bot-title">Bot status</h2>
+          <p class="status-pill" id="bot-pill" data-state="unknown">UNKNOWN</p>
+          <p class="status-reason" id="bot-reason">No telemetry loaded yet</p>
+        </div>
+        <dl class="hero-metrics">
+          <div class="metric">
+            <dt>Uptime</dt>
+            <dd id="bot-uptime">—</dd>
+          </div>
+          <div class="metric">
+            <dt>Heartbeat age</dt>
+            <dd id="bot-heartbeat">—</dd>
+          </div>
+          <div class="metric">
+            <dt>Connector</dt>
+            <dd id="bot-connector">—</dd>
+          </div>
+          <div class="metric">
+            <dt>Active requests</dt>
+            <dd id="bot-active">0</dd>
+          </div>
+          <div class="metric">
+            <dt>Total requests</dt>
+            <dd id="bot-total">0</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="stat-grid" aria-label="Dashboard summary">
+        <article class="stat-card" id="stat-bot" data-state="unknown">
+          <p class="stat-label">Bot state</p>
+          <p class="stat-value" id="stat-bot-value">UNKNOWN</p>
+          <p class="stat-sub" id="stat-bot-sub">No telemetry yet</p>
+        </article>
+        <article class="stat-card" id="stat-requests">
+          <p class="stat-label">Requests</p>
+          <p class="stat-value" id="stat-requests-value">0</p>
+          <p class="stat-sub" id="stat-requests-sub">0 active</p>
+        </article>
+        <article class="stat-card" id="stat-services">
+          <p class="stat-label">Services</p>
+          <p class="stat-value" id="stat-services-value">0 online</p>
+          <p class="stat-sub" id="stat-services-sub">0 degraded · 0 total</p>
+        </article>
+        <article class="stat-card" id="stat-files">
+          <p class="stat-label">Files</p>
+          <p class="stat-value" id="stat-files-value">0</p>
+          <p class="stat-sub" id="stat-files-sub">0 shown</p>
+        </article>
+      </section>
+
+      <div class="panel-grid">
+        <section class="panel servers-panel" aria-labelledby="servers-title">
+          <header class="panel-head">
+            <div>
+              <p class="eyebrow">Dependencies</p>
+              <h2 id="servers-title">Servers</h2>
+            </div>
+            <p class="panel-meta" id="servers-meta">Loading</p>
+          </header>
+          <div class="server-list" id="server-list">
+            <p class="empty-state">Loading service probes.</p>
+          </div>
+        </section>
+
+        <section class="panel requests-panel" aria-labelledby="requests-title">
+          <header class="panel-head">
+            <div>
+              <p class="eyebrow">Activity</p>
+              <h2 id="requests-title">Requests</h2>
+            </div>
+            <p class="panel-meta" id="requests-meta">Loading</p>
+          </header>
+          <div class="table-scroll" tabindex="0">
+            <table class="data-table requests-table" aria-label="Recent Persephone requests, newest first">
+              <thead>
+                <tr>
+                  <th scope="col">Time</th>
+                  <th scope="col">Label</th>
+                  <th scope="col">Summary</th>
+                  <th scope="col">Sender</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Duration</th>
+                </tr>
+              </thead>
+              <tbody id="requests-body">
+                <tr class="empty-row">
+                  <td class="empty-cell" colspan="6">Loading requests.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel omp-panel" aria-labelledby="omp-title">
+          <header class="panel-head">
+            <div>
+              <p class="eyebrow">Harness</p>
+              <h2 id="omp-title">OMP sessions</h2>
+            </div>
+            <div class="panel-actions">
+              <p class="panel-meta" id="omp-meta">Loading</p>
+              <a class="button button-link" id="omp-open" target="_blank" rel="noopener noreferrer" hidden
+                >Open OMP Sessions</a
+              >
+            </div>
+          </header>
+          <div class="omp-grid">
+            <div class="omp-block">
+              <div class="omp-block-head">
+                <h3 class="omp-heading">Live</h3>
+                <span class="count-pill" id="omp-live-count">0</span>
+              </div>
+              <div class="session-list" id="omp-live-list">
+                <p class="empty-state">Checking OMP Sessions gateway.</p>
+              </div>
+            </div>
+            <div class="omp-block omp-saved">
+              <div class="omp-block-head">
+                <h3 class="omp-heading">Recent saved</h3>
+                <span class="count-pill" id="omp-saved-count">0</span>
+              </div>
+              <div class="table-scroll" tabindex="0">
+                <table class="data-table omp-saved-table" aria-label="Recent saved OMP sessions, newest first">
+                  <thead>
+                    <tr>
+                      <th scope="col">Session</th>
+                      <th scope="col">Project</th>
+                      <th scope="col">Model</th>
+                      <th scope="col">Updated</th>
+                      <th scope="col"><span class="sr-only">Actions</span></th>
+                    </tr>
+                  </thead>
+                  <tbody id="omp-saved-body">
+                    <tr class="empty-row">
+                      <td class="empty-cell" colspan="5">Loading saved sessions.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <p class="roots-note" id="omp-note">
+            Saved sessions use metadata only. Live sessions come from the OMP Sessions gateway.
+          </p>
+        </section>
+
+        <section class="panel files-panel" aria-labelledby="files-title">
+          <header class="panel-head">
+            <div>
+              <p class="eyebrow">Artifacts</p>
+              <h2 id="files-title">Files</h2>
+            </div>
+            <p class="panel-meta" id="files-meta">Loading</p>
+          </header>
+          <div class="table-scroll" tabindex="0">
+            <table class="data-table files-table" aria-label="Newest files across watched roots">
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Path</th>
+                  <th scope="col">Root</th>
+                  <th scope="col">Size</th>
+                  <th scope="col">Modified</th>
+                </tr>
+              </thead>
+              <tbody id="files-body">
+                <tr class="empty-row">
+                  <td class="empty-cell" colspan="5">Loading files.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="roots-note" id="files-roots">Loading filesystem roots.</p>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>
